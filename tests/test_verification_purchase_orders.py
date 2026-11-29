@@ -604,3 +604,94 @@ def test_purchase_order_ceiling_preserves_immutability_and_routes_to_review(
     assert ceiling_findings[0].observed_value == "14"
     assert ceiling_findings[0].expected_value == "10"
     assert derive_verdict(result).status == "review_required"
+
+
+def test_verification_service_matches_normalized_po_variants_and_ceilings(
+    tmp_path,
+) -> None:
+    """SQLite VerificationService resolves PO variants and enforces ceilings across them."""
+    from datetime import date
+    from decimal import Decimal
+
+    from veridoc.persistence.sqlite import SQLiteInvoiceRepository
+    from veridoc.processing.verdict import derive_verdict
+    from veridoc.verification.service import VerificationService
+
+    repository = SQLiteInvoiceRepository(tmp_path / "reference.db")
+    repository.initialize()
+    repository.add_purchase_order(
+        PurchaseOrder(
+            vendor_key="fictional-supplies",
+            purchase_order_number="PO-004",
+            currency="USD",
+            total=Decimal("1000.00"),
+            line_items=[
+                ReferenceLineItem(
+                    product_identifier="WIDGET-A",
+                    quantity=Decimal(10),
+                    unit_price=Decimal("50.00"),
+                    total_price=Decimal("500.00"),
+                ),
+            ],
+        )
+    )
+    repository.add_invoice(
+        HistoricalInvoice(
+            vendor_key="fictional-supplies",
+            invoice_number="INV-501",
+            purchase_order_number="PO-004",
+            invoice_date=date(2026, 7, 1),
+            currency="USD",
+            total=Decimal("600.00"),
+            line_items=[
+                ReferenceLineItem(
+                    product_identifier="WIDGET-A",
+                    quantity=Decimal(7),
+                    unit_price=Decimal("50.00"),
+                    total_price=Decimal("350.00"),
+                )
+            ],
+        )
+    )
+    service = VerificationService(repository=repository)
+
+    # Variant formatting resolves PO-004 and catches both total and line-item split over-billing
+    variant_invoice = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Fictional Supplies",
+        invoice_number="INV-502",
+        purchase_order_number="po – 004",
+        invoice_date=date(2026, 7, 3),
+        currency="USD",
+        subtotal=Decimal("500.00"),
+        total=Decimal("500.00"),
+        line_items=[
+            InvoiceLineItem(
+                product_identifier="WIDGET-A",
+                quantity=Decimal(5),
+                unit_price=Decimal("50.00"),
+                total_price=Decimal("250.00"),
+            )
+        ],
+    )
+    result = service.verify(variant_invoice, reference_date=date(2026, 7, 5))
+    po_fields = [
+        finding.details.get("field")
+        for finding in result.findings
+        if finding.finding_type == "purchase_order_mismatch"
+    ]
+    assert "purchase_order_billed_total" in po_fields
+    assert "purchase_order_billed_line_item_quantity" in po_fields
+    assert None not in po_fields
+    assert derive_verdict(result).status == "review_required"
+
+    # Structurally distinct PO004 remains distinct from PO-004
+    distinct_invoice = variant_invoice.model_copy(
+        update={"purchase_order_number": "PO004"}
+    )
+    distinct_result = service.verify(distinct_invoice, reference_date=date(2026, 7, 5))
+    assert any(
+        finding.finding_type == "purchase_order_mismatch"
+        and finding.expected_value == "matching purchase order"
+        for finding in distinct_result.findings
+    )
