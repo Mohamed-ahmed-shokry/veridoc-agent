@@ -62,6 +62,7 @@ from veridoc.verification.references import (
     PurchaseOrder,
     ReferenceLineItem,
 )
+from veridoc.verification.vendors import normalize_purchase_order_number
 
 
 class InvalidPersistedReferenceDataError(RuntimeError):
@@ -722,9 +723,28 @@ class SQLiteInvoiceRepository:
                 """,
                 (vendor_key, purchase_order_number),
             ).fetchone()
-            if row is None:
+            if row is not None:
+                return _purchase_order_from_row(connection, row)
+            canonical_number = normalize_purchase_order_number(purchase_order_number)
+            if canonical_number is None:
                 return None
-            return _purchase_order_from_row(connection, row)
+            candidates = connection.execute(
+                """
+                SELECT * FROM purchase_orders
+                WHERE vendor_key = ?
+                ORDER BY id ASC
+                """,
+                (vendor_key,),
+            ).fetchall()
+            for candidate in candidates:
+                stored_number = candidate["purchase_order_number"]
+                if (
+                    isinstance(stored_number, str)
+                    and normalize_purchase_order_number(stored_number)
+                    == canonical_number
+                ):
+                    return _purchase_order_from_row(connection, candidate)
+            return None
 
     def get_vendor_by_id(self, vendor_id: str) -> VendorEntity | None:
         """Return one vendor by its unique vendor identifier, if any."""
