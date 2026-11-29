@@ -573,3 +573,27 @@ def test_repository_closes_connections_after_each_operation(
         pass
 
     assert connection.closed is True
+
+
+def test_get_purchase_order_resolves_normalized_variants_and_keeps_structure(
+    tmp_path,
+) -> None:
+    repository = SQLiteInvoiceRepository(tmp_path / "reference-data.sqlite")
+    repository.initialize()
+    repository.add_purchase_order(
+        PurchaseOrder(
+            vendor_key="fictional-supplies",
+            purchase_order_number="PO-001",
+            currency="USD",
+            total="1500.00",
+        )
+    )
+
+    for variant in ("PO-001", "PO – 001", "po-001", "  ＰＯ－００１ "):
+        resolved = repository.get_purchase_order("fictional-supplies", variant)
+        assert resolved is not None
+        assert resolved.purchase_order_number == "PO-001"
+
+    assert repository.get_purchase_order("fictional-supplies", "PO001") is None
+    assert repository.get_purchase_order("fictional-supplies", "   ") is None
+    assert repository.get_purchase_order("other-vendor", "PO – 001") is None
