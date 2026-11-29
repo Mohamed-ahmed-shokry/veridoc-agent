@@ -40,3 +40,14 @@ def normalize_invoice_number(raw_value: str | None) -> str | None:
     folded = _DASH_LIKE.sub("-", unicodedata.normalize("NFKC", raw_value))
     normalized = _WHITESPACE.sub("", folded).casefold()
     return normalized or None
+
+
+def normalize_purchase_order_number(raw_value: str | None) -> str | None:
+    """Return the canonical identity for one purchase-order number.
+
+    Applies the same NFKC, dash-folding, whitespace-removal, and casefold
+    canonicalization as `normalize_invoice_number` so OCR and formatting
+    variants (`PO-001`, `PO – 001`, `po-001`) resolve to one identity while
+    keeping structurally distinct values (`PO001` vs `PO-001`) separate.
+    """
+    return normalize_invoice_number(raw_value)
