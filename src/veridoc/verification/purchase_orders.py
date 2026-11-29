@@ -17,7 +17,10 @@ from veridoc.verification.references import (
     PurchaseOrder,
     ReferenceLineItem,
 )
-from veridoc.verification.vendors import vendor_key_for
+from veridoc.verification.vendors import (
+    normalize_purchase_order_number,
+    vendor_key_for,
+)
 
 
 def check_purchase_order(
@@ -98,12 +101,20 @@ def check_purchase_order_ceiling(
     if purchase_order is None or not _comparable_amounts(invoice, purchase_order):
         return []
 
+    canonical_po = normalize_purchase_order_number(invoice.purchase_order_number)
     findings: list[VerificationFinding] = []
-    if purchase_order.total is not None and invoice.total is not None:
+    if (
+        canonical_po is not None
+        and purchase_order.total is not None
+        and invoice.total is not None
+    ):
         billed_to_date = invoice.total
         prior_count = 0
         for prior in history:
-            if prior.purchase_order_number != invoice.purchase_order_number:
+            if (
+                normalize_purchase_order_number(prior.purchase_order_number)
+                != canonical_po
+            ):
                 continue
             if prior.currency != invoice.currency or prior.total is None:
                 continue
@@ -168,8 +179,11 @@ def _prior_po_line_quantities(
     """Aggregate prior billed quantities and invoice counts per tracked line-item key."""
     prior_quantities: dict[str, Decimal] = {}
     prior_invoice_counts: dict[str, int] = {}
+    canonical_po = normalize_purchase_order_number(invoice.purchase_order_number)
+    if canonical_po is None:
+        return prior_quantities, prior_invoice_counts
     for prior in history:
-        if prior.purchase_order_number != invoice.purchase_order_number:
+        if normalize_purchase_order_number(prior.purchase_order_number) != canonical_po:
             continue
         if (
             invoice.currency is not None
