@@ -749,3 +749,72 @@ def test_purchase_order_check_accepts_matching_derived_invoice_unit_price() -> N
     )
 
     assert check_purchase_order(invoice, PurchaseOrderRepository()) == []
+
+
+def test_purchase_order_check_derives_po_unit_price_and_skips_non_derivable() -> None:
+    """PO lines omitting unit_price derive total/qty; non-derivable lines pass safely."""
+
+    class _DerivedPORepo:
+        def get_purchase_order(
+            self, vendor_key: str, purchase_order_number: str
+        ) -> PurchaseOrder | None:
+            return PurchaseOrder(
+                vendor_key=vendor_key,
+                purchase_order_number=purchase_order_number,
+                currency="USD",
+                line_items=[
+                    ReferenceLineItem(
+                        product_identifier="WIDGET-A",
+                        quantity="10",
+                        unit_price=None,
+                        total_price="500.00",
+                    ),
+                ],
+            )
+
+    mismatched = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Fictional Supplies",
+        purchase_order_number="PO-DERIVED",
+        currency="USD",
+        line_items=[
+            InvoiceLineItem(
+                product_identifier="WIDGET-A",
+                quantity="2",
+                unit_price=None,
+                total_price="120.00",
+            )
+        ],
+    )
+    findings = check_purchase_order(mismatched, _DerivedPORepo())
+    assert len(findings) == 1
+    assert findings[0].observed_value == "60.0000"
+    assert findings[0].expected_value == "50.0000"
+    assert findings[0].details == {
+        "field": "line_item_unit_price",
+        "line_item_index": 0,
+        "derived_unit_price": True,
+        "derived_purchase_order_unit_price": True,
+    }
+
+    for qty, total in [
+        (None, "100.00"),
+        ("0", "100.00"),
+        ("-2", "100.00"),
+        ("2", None),
+    ]:
+        non_derivable = InvoiceExtraction(
+            document_type="invoice",
+            vendor_name="Fictional Supplies",
+            purchase_order_number="PO-DERIVED",
+            currency="USD",
+            line_items=[
+                InvoiceLineItem(
+                    product_identifier="WIDGET-A",
+                    quantity=qty,
+                    unit_price=None,
+                    total_price=total,
+                )
+            ],
+        )
+        assert check_purchase_order(non_derivable, _DerivedPORepo()) == []
