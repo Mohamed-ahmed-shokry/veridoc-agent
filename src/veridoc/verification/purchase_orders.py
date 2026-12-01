@@ -7,6 +7,7 @@ from decimal import Decimal
 
 from veridoc.extraction.models import InvoiceExtraction
 from veridoc.persistence.protocol import InvoiceRepository
+from veridoc.verification.arithmetic import derive_unit_price
 from veridoc.verification.line_items import line_item_key
 from veridoc.verification.models import VerificationFinding
 from veridoc.verification.purchase_order_number import (
@@ -280,6 +281,20 @@ def _mismatch_finding(
             details={"field": field},
         )
     ]
+
+
+def _effective_unit_price(
+    unit_price: Decimal | None,
+    quantity: Decimal | None,
+    total_price: Decimal | None,
+) -> tuple[Decimal | None, bool]:
+    """Return explicit unit price or derive total_price / quantity when omitted."""
+    if unit_price is not None:
+        return unit_price, False
+    derived = derive_unit_price(quantity, total_price)
+    if derived is not None:
+        return derived, True
+    return None, False
 
 
 def _check_line_items(
