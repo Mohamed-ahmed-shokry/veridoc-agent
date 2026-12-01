@@ -358,13 +358,29 @@ def _check_line_items(
                     details={"field": "line_item_quantity", "line_item_index": index},
                 )
             )
-        observed_price = invoice_line_item.unit_price
-        expected_price = matching_purchase_order_line_item.unit_price
+        observed_price, observed_derived = _effective_unit_price(
+            invoice_line_item.unit_price,
+            invoice_line_item.quantity,
+            invoice_line_item.total_price,
+        )
+        expected_price, expected_derived = _effective_unit_price(
+            matching_purchase_order_line_item.unit_price,
+            matching_purchase_order_line_item.quantity,
+            matching_purchase_order_line_item.total_price,
+        )
         if (
             observed_price is not None
             and expected_price is not None
             and observed_price != expected_price
         ):
+            details: dict[str, str | int | float | bool | None] = {
+                "field": "line_item_unit_price",
+                "line_item_index": index,
+            }
+            if observed_derived:
+                details["derived_unit_price"] = True
+            if expected_derived:
+                details["derived_purchase_order_unit_price"] = True
             findings.append(
                 VerificationFinding(
                     finding_type="purchase_order_mismatch",
@@ -374,10 +390,7 @@ def _check_line_items(
                     deterministic_rule="invoice.line_item.unit_price == purchase_order.line_item.unit_price",
                     observed_value=str(observed_price),
                     expected_value=str(expected_price),
-                    details={
-                        "field": "line_item_unit_price",
-                        "line_item_index": index,
-                    },
+                    details=details,
                 )
             )
     return findings
