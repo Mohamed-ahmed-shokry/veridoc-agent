@@ -695,3 +695,57 @@ def test_verification_service_matches_normalized_po_variants_and_ceilings(
         and finding.expected_value == "matching purchase order"
         for finding in distinct_result.findings
     )
+
+
+def test_purchase_order_check_flags_derived_invoice_unit_price_mismatch() -> None:
+    """Omitting invoice unit_price still flags unit-price inflation via total/qty."""
+    invoice = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Fictional Supplies",
+        purchase_order_number="PO-004",
+        currency="USD",
+        total="150.00",
+        line_items=[
+            InvoiceLineItem(
+                product_identifier="WIDGET-A",
+                quantity="2",
+                unit_price=None,
+                total_price="150.00",
+            )
+        ],
+    )
+
+    findings = check_purchase_order(invoice, PurchaseOrderRepository())
+
+    assert len(findings) == 1
+    finding = findings[0]
+    assert finding.finding_type == "purchase_order_mismatch"
+    assert finding.severity == "high"
+    assert finding.observed_value == "75.0000"
+    assert finding.expected_value == "50.00"
+    assert finding.details == {
+        "field": "line_item_unit_price",
+        "line_item_index": 0,
+        "derived_unit_price": True,
+    }
+
+
+def test_purchase_order_check_accepts_matching_derived_invoice_unit_price() -> None:
+    """A derived invoice unit price matching the PO unit price emits no findings."""
+    invoice = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Fictional Supplies",
+        purchase_order_number="PO-004",
+        currency="USD",
+        total="100.00",
+        line_items=[
+            InvoiceLineItem(
+                product_identifier="WIDGET-A",
+                quantity="2",
+                unit_price=None,
+                total_price="100.00",
+            )
+        ],
+    )
+
+    assert check_purchase_order(invoice, PurchaseOrderRepository()) == []
