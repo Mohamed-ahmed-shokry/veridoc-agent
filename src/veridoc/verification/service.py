@@ -22,6 +22,7 @@ from veridoc.verification.duplicate_line_items import check_duplicate_line_items
 from veridoc.verification.evidence_grounding import check_evidence_grounding
 from veridoc.verification.field_history import (
     check_historical_currency,
+    check_historical_discount_rate,
     check_historical_tax_rate,
     check_payment_terms,
 )
@@ -127,6 +128,7 @@ class VerificationService:
 
         findings.extend(check_historical_currency(invoice, history))
         findings.extend(check_historical_tax_rate(invoice, history))
+        findings.extend(check_historical_discount_rate(invoice, history))
         findings.extend(check_historical_total(invoice, history))
         findings.extend(check_line_item_occurrence(invoice, history))
         findings.extend(check_line_item_statistics(invoice, history))
