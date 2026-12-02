@@ -206,3 +206,25 @@ def check_historical_tax_rate(
             },
         )
     ]
+
+
+DISCOUNT_RATE_TOLERANCE: Final[Decimal] = Decimal("0.005")
+DISCOUNT_RATE_PRECISION: Final[Decimal] = Decimal("0.0001")
+
+
+def _derive_discount_rate(
+    subtotal: Decimal | None,
+    discount: Decimal | None,
+) -> Decimal | None:
+    if (
+        subtotal is None
+        or discount is None
+        or subtotal <= Decimal(0)
+        or discount < Decimal(0)
+        or discount > subtotal
+    ):
+        return None
+    try:
+        return (discount / subtotal).quantize(DISCOUNT_RATE_PRECISION)
+    except (InvalidOperation, ZeroDivisionError):
+        return None
