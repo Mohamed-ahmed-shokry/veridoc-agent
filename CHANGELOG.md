@@ -8,6 +8,12 @@ semantic versions for tagged releases.
 
 ### Added
 
+- Phase 52 historical effective discount rate consistency verification (`historical_discount_rate_mismatch`):
+  - Architecture Decision Record 0058 documenting deterministic verification that an invoice's effective discount rate (`discount / subtotal`) aligns with the vendor's consistent same-currency historical discount rate within `DISCOUNT_RATE_TOLERANCE = Decimal("0.005")`.
+  - `historical_discount_rate_mismatch` added to the `FindingType` literal union in `veridoc.verification.models`.
+  - Implemented `check_historical_discount_rate()` in `veridoc.verification.field_history` and integrated it into `VerificationService.verify()`. Emits one `medium`-severity finding with `comparison_source="vendor_history"` and `historical_sample_size` when a consistent-discount vendor's invoice diverges beyond tolerance, while skipping absent/out-of-bounds inputs, sparse history (< 3), and variable-discount vendors.
+  - Added unit, boundary, immutability, and SQLite `VerificationService` integration tests in `tests/test_verification_field_history.py` and `tests/test_verification_models.py`.
+
 - Phase 51 derived unit-price purchase-order reconciliation (ADR 0057):
   - Architecture Decision Record 0057 documenting fallback to `derive_unit_price(quantity, total_price)` (Phase 40) when invoice or purchase-order line items omit an explicit `unit_price`.
   - Added pure helper `_effective_unit_price()` and wired it symmetrically into `_check_line_items()` in `veridoc.verification.purchase_orders`, recording `derived_unit_price=True` and/or `derived_purchase_order_unit_price=True` in finding `details` when derived while preserving explicit-price findings unchanged.
