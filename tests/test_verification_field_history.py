@@ -443,3 +443,49 @@ def test_historical_discount_rate_flags_shift_and_preserves_immutability() -> No
         "expected_discount_rate": "0.1000",
         "tolerance": "0.005",
     }
+
+
+def test_verification_service_routes_historical_discount_rate_mismatch_to_review(
+    tmp_path,
+) -> None:
+    from datetime import date
+    from decimal import Decimal
+
+    from veridoc.persistence.sqlite import SQLiteInvoiceRepository
+    from veridoc.processing.verdict import derive_verdict
+    from veridoc.verification.service import VerificationService
+
+    repository = SQLiteInvoiceRepository(tmp_path / "reference.db")
+    repository.initialize()
+    for index, (subtotal, discount) in enumerate(
+        (("100.00", "10.00"), ("200.00", "20.00"), ("150.00", "15.00")), start=1
+    ):
+        repository.add_invoice(
+            HistoricalInvoice(
+                vendor_key="fictional-supplies",
+                invoice_number=f"INV-D{index}",
+                invoice_date=date(2026, 11, index),
+                currency="USD",
+                subtotal=Decimal(subtotal),
+                discount=Decimal(discount),
+                total=Decimal(subtotal) - Decimal(discount),
+            )
+        )
+
+    service = VerificationService(repository=repository)
+    invoice = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Fictional Supplies",
+        invoice_number="INV-D99",
+        invoice_date=date(2026, 11, 20),
+        currency="USD",
+        subtotal=Decimal("100.00"),
+        discount=Decimal("0.00"),
+        total=Decimal("100.00"),
+    )
+    result = service.verify(invoice, reference_date=date(2026, 11, 25))
+    assert any(
+        finding.finding_type == "historical_discount_rate_mismatch"
+        for finding in result.findings
+    )
+    assert derive_verdict(result).status == "review_required"
