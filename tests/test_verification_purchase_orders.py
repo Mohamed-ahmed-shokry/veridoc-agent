@@ -695,3 +695,190 @@ def test_verification_service_matches_normalized_po_variants_and_ceilings(
         and finding.expected_value == "matching purchase order"
         for finding in distinct_result.findings
     )
+
+
+def test_purchase_order_check_flags_derived_invoice_unit_price_mismatch() -> None:
+    """Omitting invoice unit_price still flags unit-price inflation via total/qty."""
+    invoice = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Fictional Supplies",
+        purchase_order_number="PO-004",
+        currency="USD",
+        total="150.00",
+        line_items=[
+            InvoiceLineItem(
+                product_identifier="WIDGET-A",
+                quantity="2",
+                unit_price=None,
+                total_price="150.00",
+            )
+        ],
+    )
+
+    findings = check_purchase_order(invoice, PurchaseOrderRepository())
+
+    assert len(findings) == 1
+    finding = findings[0]
+    assert finding.finding_type == "purchase_order_mismatch"
+    assert finding.severity == "high"
+    assert finding.observed_value == "75.0000"
+    assert finding.expected_value == "50.00"
+    assert finding.details == {
+        "field": "line_item_unit_price",
+        "line_item_index": 0,
+        "derived_unit_price": True,
+    }
+
+
+def test_purchase_order_check_accepts_matching_derived_invoice_unit_price() -> None:
+    """A derived invoice unit price matching the PO unit price emits no findings."""
+    invoice = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Fictional Supplies",
+        purchase_order_number="PO-004",
+        currency="USD",
+        total="100.00",
+        line_items=[
+            InvoiceLineItem(
+                product_identifier="WIDGET-A",
+                quantity="2",
+                unit_price=None,
+                total_price="100.00",
+            )
+        ],
+    )
+
+    assert check_purchase_order(invoice, PurchaseOrderRepository()) == []
+
+
+def test_purchase_order_check_derives_po_unit_price_and_skips_non_derivable() -> None:
+    """PO lines omitting unit_price derive total/qty; non-derivable lines pass safely."""
+
+    class _DerivedPORepo:
+        def get_purchase_order(
+            self, vendor_key: str, purchase_order_number: str
+        ) -> PurchaseOrder | None:
+            return PurchaseOrder(
+                vendor_key=vendor_key,
+                purchase_order_number=purchase_order_number,
+                currency="USD",
+                line_items=[
+                    ReferenceLineItem(
+                        product_identifier="WIDGET-A",
+                        quantity="10",
+                        unit_price=None,
+                        total_price="500.00",
+                    ),
+                ],
+            )
+
+    mismatched = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Fictional Supplies",
+        purchase_order_number="PO-DERIVED",
+        currency="USD",
+        line_items=[
+            InvoiceLineItem(
+                product_identifier="WIDGET-A",
+                quantity="2",
+                unit_price=None,
+                total_price="120.00",
+            )
+        ],
+    )
+    findings = check_purchase_order(mismatched, _DerivedPORepo())
+    assert len(findings) == 1
+    assert findings[0].observed_value == "60.0000"
+    assert findings[0].expected_value == "50.0000"
+    assert findings[0].details == {
+        "field": "line_item_unit_price",
+        "line_item_index": 0,
+        "derived_unit_price": True,
+        "derived_purchase_order_unit_price": True,
+    }
+
+    for qty, total in [
+        (None, "100.00"),
+        ("0", "100.00"),
+        ("-2", "100.00"),
+        ("2", None),
+    ]:
+        non_derivable = InvoiceExtraction(
+            document_type="invoice",
+            vendor_name="Fictional Supplies",
+            purchase_order_number="PO-DERIVED",
+            currency="USD",
+            line_items=[
+                InvoiceLineItem(
+                    product_identifier="WIDGET-A",
+                    quantity=qty,
+                    unit_price=None,
+                    total_price=total,
+                )
+            ],
+        )
+        assert check_purchase_order(non_derivable, _DerivedPORepo()) == []
+
+
+def test_verification_service_routes_derived_po_unit_price_mismatch_to_review(
+    tmp_path,
+) -> None:
+    """SQLite VerificationService routes derived unit-price PO inflation to review_required."""
+    from datetime import date
+    from decimal import Decimal
+
+    from veridoc.persistence.sqlite import SQLiteInvoiceRepository
+    from veridoc.processing.verdict import derive_verdict
+    from veridoc.verification.service import VerificationService
+
+    repository = SQLiteInvoiceRepository(tmp_path / "reference.db")
+    repository.initialize()
+    repository.add_purchase_order(
+        PurchaseOrder(
+            vendor_key="fictional-supplies",
+            purchase_order_number="PO-004",
+            currency="USD",
+            total=Decimal("500.00"),
+            line_items=[
+                ReferenceLineItem(
+                    product_identifier="WIDGET-A",
+                    quantity=Decimal(10),
+                    unit_price=Decimal("50.00"),
+                    total_price=Decimal("500.00"),
+                ),
+            ],
+        )
+    )
+    invoice = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Fictional Supplies",
+        invoice_number="INV-601",
+        purchase_order_number="PO-004",
+        invoice_date=date(2026, 7, 3),
+        currency="USD",
+        subtotal=Decimal("150.00"),
+        total=Decimal("150.00"),
+        line_items=[
+            InvoiceLineItem(
+                product_identifier="WIDGET-A",
+                quantity=Decimal(2),
+                unit_price=None,
+                total_price=Decimal("150.00"),
+            )
+        ],
+    )
+    snapshot = invoice.model_dump()
+
+    service = VerificationService(repository=repository)
+    result = service.verify(invoice, reference_date=date(2026, 7, 5))
+
+    assert invoice.model_dump() == snapshot
+    price_findings = [
+        finding
+        for finding in result.findings
+        if finding.finding_type == "purchase_order_mismatch"
+        and finding.details.get("field") == "line_item_unit_price"
+    ]
+    assert len(price_findings) == 1
+    assert price_findings[0].details.get("derived_unit_price") is True
+    assert derive_verdict(result).status == "review_required"

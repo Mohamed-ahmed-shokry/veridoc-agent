@@ -8,6 +8,11 @@ semantic versions for tagged releases.
 
 ### Added
 
+- Phase 51 derived unit-price purchase-order reconciliation (ADR 0057):
+  - Architecture Decision Record 0057 documenting fallback to `derive_unit_price(quantity, total_price)` (Phase 40) when invoice or purchase-order line items omit an explicit `unit_price`.
+  - Added pure helper `_effective_unit_price()` and wired it symmetrically into `_check_line_items()` in `veridoc.verification.purchase_orders`, recording `derived_unit_price=True` and/or `derived_purchase_order_unit_price=True` in finding `details` when derived while preserving explicit-price findings unchanged.
+  - Added unit, derived-PO, non-derivable passthrough, immutability, and SQLite `VerificationService` integration tests in `tests/test_verification_purchase_orders.py`.
+
 - Phase 50 normalized purchase-order number matching (ADR 0056):
   - Architecture Decision Record 0056 documenting canonical NFKC, dash-folding, whitespace-removal, and casefold matching for purchase-order numbers across repository lookups and cumulative PO ceilings while preserving stored PO strings verbatim.
   - Added `normalize_purchase_order_number()` in `veridoc.verification.vendors` sharing the canonicalizer with `normalize_invoice_number()`.

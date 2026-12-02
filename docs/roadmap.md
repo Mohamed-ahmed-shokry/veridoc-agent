@@ -56,6 +56,7 @@ boundaries only and require separate approval before implementation.
 | 48 | Potential duplicate invoice detection (ADR 0054) | Complete |
 | 49 | Cumulative purchase-order line-item quantity ceiling verification (ADR 0055) | Complete |
 | 50 | Normalized purchase-order number matching (ADR 0056) | Complete |
+| 51 | Derived unit-price purchase-order reconciliation (ADR 0057) | Complete |
 
 ## Phase 7: release engineering
 
@@ -3158,9 +3159,68 @@ Phase 50 implements deterministic normalized purchase-order number matching:
 13. Record Phase 50 progress and Decision Log in `docs/PROGRESS.md`.
 14. Push micro-commits, open Draft PR, and verify remote CI is 100% green.
 
+## Phase 51: derived unit-price purchase-order reconciliation
+
+Phase 51 extends `_check_line_items` in `veridoc.verification.purchase_orders` to fall back to `derive_unit_price(quantity, total_price)` (Phase 40, ADR 0046) when an invoice or purchase-order line item omits an explicit `unit_price`, closing the PO unit-price bypass gap (ADR 0057).
+
+### Objective
+
+`_check_line_items` currently compares `invoice_line_item.unit_price != purchase_order_line_item.unit_price` only when both explicit `unit_price` values are present. If an invoice omits the `unit_price` column (or OCR misses it) while supplying `quantity=2` and `total_price=150.00` against a PO authorizing `quantity=10` at `unit_price=50.00` (`total_price=500.00`), the 50% unit-price inflation bypasses `_check_line_items`, passes single-invoice quantity (`2 <= 10`), and passes PO total (`150 <= 500`), receiving an unearned `clear` verdict.
+
+Phase 51 implements deterministic derived unit-price PO reconciliation:
+1. Add `_effective_unit_price(unit_price, quantity, total_price)` in `veridoc.verification.purchase_orders` returning `(unit_price, False)` when explicit, or `(derive_unit_price(quantity, total_price), True)` when derivable (`quantity > 0` and `total_price is not None`), or `(None, False)` otherwise.
+2. Apply `_effective_unit_price` symmetrically to both invoice line items and matched purchase-order line items inside `_check_line_items`.
+3. When the effective unit prices differ, emit the existing `high`-severity `purchase_order_mismatch` (`details.field="line_item_unit_price"`), adding `details["derived_unit_price"] = True` and/or `details["derived_purchase_order_unit_price"] = True` when derived, while keeping explicit-price findings byte-for-byte identical.
+
+### Scope
+
+- Architecture Decision Record 0057.
+- Pure helper `_effective_unit_price` and `_check_line_items` integration in `src/veridoc/verification/purchase_orders.py`.
+- Unit, edge-case (zero/negative/absent quantity, matching derived price, PO-derived price, immutability), and SQLite `VerificationService` integration tests in `tests/test_verification_purchase_orders.py`.
+- Documentation, roadmap status, progress record, and release evidence updates.
+
+### Acceptance criteria
+
+1. When an invoice line item omits `unit_price` but supplies `quantity > 0` and `total_price`, `_check_line_items` derives the effective unit price and flags `purchase_order_mismatch` (`severity="high"`, `field="line_item_unit_price"`, `derived_unit_price=True`) when it differs from the PO's unit price.
+2. When a derived invoice unit price equals the PO's unit price (e.g., `Decimal("50.0000") == Decimal("50.00")`), zero unit-price findings are emitted.
+3. When a PO line item omits `unit_price` but supplies `quantity > 0` and `total_price`, `_check_line_items` derives the PO's effective unit price and sets `derived_purchase_order_unit_price=True` on mismatch.
+4. When `unit_price` is omitted and `quantity` is absent, zero, or negative (or `total_price` is absent), `_effective_unit_price` returns `(None, False)` safely without raising division exceptions or emitting false positives.
+5. Explicit unit-price comparisons keep existing finding structure byte-for-byte unchanged (`details={"field": "line_item_unit_price", "line_item_index": index}`).
+6. `VerificationService.verify()` routes derived unit-price PO mismatches to `review_required`.
+7. All local CI-parity checks and remote CI workflow runs pass 100%.
+
+### Validation plan
+
+- Run `uv run pytest tests/test_verification_purchase_orders.py tests/test_verification_arithmetic.py tests/test_verification_service.py tests/test_documentation.py`.
+- Run `uv run ruff check .`, `uv run ruff format --check .`, and `uv run mypy`.
+- Run `uv run pytest --cov=veridoc` (>= 90% branch coverage).
+- Run distribution checks (`uv build --clear`, `twine check`, `check_distribution.py`, `smoke_distribution.py`).
+- Push phase branch, open Draft PR, and verify remote GitHub Actions CI passes 100%.
+
+### Exclusions
+
+- Unit-price rounding tolerances (per ADR 0026, PO unit prices remain exact).
+- Modifying `InvoiceLineItem` or `ReferenceLineItem` schemas.
+
+### Micro-task breakdown
+
+1. Add Phase 51 specification to `docs/roadmap.md`.
+2. Record ADR 0057 in `docs/decisions/0057-derived-unit-price-po-reconciliation.md`.
+3. Register ADR 0057 in `docs/decisions/README.md`.
+4. Add `_effective_unit_price` helper in `src/veridoc/verification/purchase_orders.py`.
+5. Wire `_effective_unit_price` into `_check_line_items` in `src/veridoc/verification/purchase_orders.py`.
+6. Add unit tests for derived invoice unit-price mismatch and exact match in `tests/test_verification_purchase_orders.py`.
+7. Add unit tests for derived PO unit price and non-derivable (`None`/zero/negative qty) safe passthrough in `tests/test_verification_purchase_orders.py`.
+8. Add SQLite `VerificationService` + verdict integration test in `tests/test_verification_purchase_orders.py`.
+9. Update documentation (`docs/architecture.md`, `CHANGELOG.md`, `README.md`, `AGENTS.md`).
+10. Mark Phase 51 complete in `docs/roadmap.md` status table and approval rule.
+11. Record Phase 51 completion snapshot in `docs/release-evidence.md`.
+12. Record Phase 51 progress and Decision Log in `docs/PROGRESS.md`.
+13. Push micro-commits, open Draft PR, and verify remote CI is 100% green.
+
 ## Approval rule
 
-Phases 0 through 13 and Phases 15 through 50 are complete. Phase 14 is
+Phases 0 through 13 and Phases 15 through 51 are complete. Phase 14 is
 planned but environment-blocked.
 Before any later phase, inspect the repository, run the existing suite,
 present the implementation and commit plan, identify documentation changes,
