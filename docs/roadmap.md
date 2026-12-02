@@ -55,6 +55,7 @@ boundaries only and require separate approval before implementation.
 | 47 | Historical effective tax rate consistency verification (ADR 0053) | Complete |
 | 48 | Potential duplicate invoice detection (ADR 0054) | Complete |
 | 49 | Cumulative purchase-order line-item quantity ceiling verification (ADR 0055) | Complete |
+| 50 | Normalized purchase-order number matching (ADR 0056) | Complete |
 
 ## Phase 7: release engineering
 
@@ -3094,9 +3095,72 @@ Phase 49 implements deterministic cumulative purchase-order line-item quantity c
 14. Record Phase 49 progress and Decision Log in `docs/PROGRESS.md`.
 15. Push micro-commits, open Draft PR, and verify remote CI is 100% green.
 
+## Phase 50: normalized purchase-order number matching
+
+Phase 50 extends the Phase 16 canonical document-number normalization (NFKC, dash-folding, whitespace removal, casefold) to purchase-order numbers across `SQLiteInvoiceRepository.get_purchase_order` and cumulative PO ceiling aggregation in `veridoc.verification.purchase_orders` (ADR 0056).
+
+### Objective
+
+Phase 16 (ADR 0026) canonicalized `invoice_number` for duplicate detection so OCR and formatting variants (`INV-001` vs `inv – 001`) resolve to one identity while keeping stored numbers verbatim. However, purchase-order numbers still compare verbatim in two places:
+1. `SQLiteInvoiceRepository.get_purchase_order` runs exact `WHERE vendor_key = ? AND purchase_order_number = ?`, so an OCR variant like `PO – 001` or `po-001` misses stored `PO-001` and triggers a false-positive `high`-severity `purchase_order_mismatch`.
+2. `check_purchase_order_ceiling` and `_prior_po_line_quantities` compare `prior.purchase_order_number != invoice.purchase_order_number` verbatim, allowing split invoices using formatting variants (`PO-001` vs `po – 001`) to evade cumulative PO total and line-item quantity ceilings.
+
+Phase 50 implements deterministic normalized purchase-order number matching:
+1. Add `normalize_purchase_order_number` in `veridoc.verification.vendors` sharing the exact NFKC, dash-folding, whitespace-removal, and casefold canonicalizer with `normalize_invoice_number`.
+2. Add a normalized fallback scan in `SQLiteInvoiceRepository.get_purchase_order` when exact lookup misses, preserving fast exact indexed lookups and keeping stored PO numbers verbatim with zero schema changes.
+3. Compare canonical PO numbers in `check_purchase_order_ceiling` and `_prior_po_line_quantities` so split invoices with OCR/formatting PO variants aggregate accurately under cumulative PO total and line-item quantity ceilings.
+
+### Scope
+
+- Architecture Decision Record 0056.
+- `normalize_purchase_order_number` helper in `src/veridoc/verification/vendors.py`.
+- Normalized fallback lookup in `SQLiteInvoiceRepository.get_purchase_order` in `src/veridoc/persistence/sqlite.py`.
+- Canonical PO-number matching in `check_purchase_order_ceiling` and `_prior_po_line_quantities` in `src/veridoc/verification/purchase_orders.py`.
+- Unit, repository, and SQLite `VerificationService` integration tests in `tests/test_verification_vendors.py`, `tests/test_sqlite_repository.py`, and `tests/test_verification_purchase_orders.py`.
+- Documentation, roadmap status, progress record, and release evidence updates.
+
+### Acceptance criteria
+
+1. `normalize_purchase_order_number` folds NFKC, Unicode dashes, whitespace, and case (`PO – 001`, `po-001`, `ＰＯ－００１` -> `po-001`), keeps structural differences distinct (`PO001` != `PO-001`), and returns `None` for `None` or whitespace-only inputs.
+2. `SQLiteInvoiceRepository.get_purchase_order` resolves exact matches via the indexed fast path and resolves formatting/OCR variants via normalized fallback without modifying stored PO numbers.
+3. `check_purchase_order_ceiling` aggregates prior invoices whose `purchase_order_number` matches canonically for both cumulative header totals and cumulative line-item quantities.
+4. Structural differences (`PO001` vs `PO-001`) remain distinct in both repository lookup and ceiling aggregation.
+5. `VerificationService.verify()` resolves OCR/formatting PO variants end to end against `SQLiteInvoiceRepository` without false-positive missing-PO findings and catches split over-billing across formatting variants.
+6. All local CI-parity checks and remote CI workflow runs pass 100%.
+
+### Validation plan
+
+- Run `uv run pytest tests/test_verification_vendors.py tests/test_sqlite_repository.py tests/test_verification_purchase_orders.py tests/test_documentation.py`.
+- Run `uv run ruff check .`, `uv run ruff format --check .`, and `uv run mypy`.
+- Run `uv run pytest --cov=veridoc` (>= 90% branch coverage).
+- Run distribution checks (`uv build --clear`, `twine check`, `check_distribution.py`, `smoke_distribution.py`).
+- Push phase branch, open Draft PR, and verify remote GitHub Actions CI passes 100%.
+
+### Exclusions
+
+- Schema migrations or storing an extra `canonical_purchase_order_number` column (deferred unless vendor PO counts make per-vendor fallback scans measurable).
+- Cross-vendor PO resolution or fuzzy edit-distance PO matching.
+
+### Micro-task breakdown
+
+1. Add Phase 50 specification to `docs/roadmap.md`.
+2. Record ADR 0056 in `docs/decisions/0056-normalized-purchase-order-number-matching.md`.
+3. Register ADR 0056 in `docs/decisions/README.md`.
+4. Add `normalize_purchase_order_number` in `src/veridoc/verification/vendors.py`.
+5. Add unit tests for `normalize_purchase_order_number` in `tests/test_verification_vendors.py`.
+6. Add normalized PO lookup fallback in `SQLiteInvoiceRepository.get_purchase_order` in `src/veridoc/persistence/sqlite.py`.
+7. Add repository tests for exact, variant, and distinct PO lookup in `tests/test_sqlite_repository.py`.
+8. Use `normalize_purchase_order_number` in `check_purchase_order_ceiling` and `_prior_po_line_quantities` in `src/veridoc/verification/purchase_orders.py`.
+9. Add ceiling aggregation and SQLite `VerificationService` integration tests for PO number variants in `tests/test_verification_purchase_orders.py`.
+10. Update documentation (`docs/architecture.md`, `CHANGELOG.md`, `README.md`, `AGENTS.md`).
+11. Mark Phase 50 complete in `docs/roadmap.md` status table and approval rule.
+12. Record Phase 50 completion snapshot in `docs/release-evidence.md`.
+13. Record Phase 50 progress and Decision Log in `docs/PROGRESS.md`.
+14. Push micro-commits, open Draft PR, and verify remote CI is 100% green.
+
 ## Approval rule
 
-Phases 0 through 13 and Phases 15 through 49 are complete. Phase 14 is
+Phases 0 through 13 and Phases 15 through 50 are complete. Phase 14 is
 planned but environment-blocked.
 Before any later phase, inspect the repository, run the existing suite,
 present the implementation and commit plan, identify documentation changes,

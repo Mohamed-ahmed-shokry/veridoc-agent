@@ -5,6 +5,7 @@ import pytest
 from veridoc.extraction.models import InvoiceExtraction
 from veridoc.verification.vendors import (
     normalize_invoice_number,
+    normalize_purchase_order_number,
     normalize_vendor_key,
     vendor_key_for,
 )
@@ -68,3 +69,17 @@ def test_invoice_number_normalization_handles_absence() -> None:
     assert normalize_invoice_number(None) is None
     assert normalize_invoice_number("   ") is None
     assert normalize_invoice_number("") is None
+
+
+def test_purchase_order_number_normalization_folds_variants_and_keeps_structure() -> (
+    None
+):
+    assert normalize_purchase_order_number("PO-001") == "po-001"
+    assert normalize_purchase_order_number("PO – 001") == "po-001"
+    assert normalize_purchase_order_number("  po—001\t") == "po-001"
+    assert normalize_purchase_order_number("ＰＯ－００１") == "po-001"
+    assert normalize_purchase_order_number("PO-001") != normalize_purchase_order_number(
+        "PO001"
+    )
+    assert normalize_purchase_order_number(None) is None
+    assert normalize_purchase_order_number("   ") is None

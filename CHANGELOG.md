@@ -8,6 +8,12 @@ semantic versions for tagged releases.
 
 ### Added
 
+- Phase 50 normalized purchase-order number matching (ADR 0056):
+  - Architecture Decision Record 0056 documenting canonical NFKC, dash-folding, whitespace-removal, and casefold matching for purchase-order numbers across repository lookups and cumulative PO ceilings while preserving stored PO strings verbatim.
+  - Added `normalize_purchase_order_number()` in `veridoc.verification.vendors` sharing the canonicalizer with `normalize_invoice_number()`.
+  - Added zero-migration normalized fallback lookup in `SQLiteInvoiceRepository.get_purchase_order()` when exact indexed lookup misses, and updated `check_purchase_order_ceiling()` and `_prior_po_line_quantities()` in `veridoc.verification.purchase_orders` to aggregate prior invoices by canonical PO number.
+  - Added unit, SQLite repository, and `VerificationService` integration tests in `tests/test_verification_vendors.py`, `tests/test_sqlite_repository.py`, and `tests/test_verification_purchase_orders.py`.
+
 - Phase 49 cumulative purchase-order line-item quantity ceiling verification (ADR 0055):
   - Architecture Decision Record 0055 documenting deterministic per-line-item cumulative quantity ceiling enforcement across split invoices referencing the same purchase order.
   - Extended `check_purchase_order_ceiling()` in `veridoc.verification.purchase_orders` with pure helpers `_authorized_po_line_quantities()`, `_prior_po_line_quantities()`, and `_check_line_item_quantity_ceilings()`. Emits one `high`-severity `purchase_order_mismatch` finding per exceeded `line_item_key` (`details.field="purchase_order_billed_line_item_quantity"`, `line_item_key`, `prior_invoice_count`) even when cumulative header totals remain within `purchase_order.total` or header totals are omitted, while keeping single-invoice over-billing owned exclusively by `check_purchase_order`.
