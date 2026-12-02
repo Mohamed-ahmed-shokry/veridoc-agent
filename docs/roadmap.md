@@ -57,6 +57,7 @@ boundaries only and require separate approval before implementation.
 | 49 | Cumulative purchase-order line-item quantity ceiling verification (ADR 0055) | Complete |
 | 50 | Normalized purchase-order number matching (ADR 0056) | Complete |
 | 51 | Derived unit-price purchase-order reconciliation (ADR 0057) | Complete |
+| 52 | Historical effective discount rate consistency verification (ADR 0058) | Complete |
 
 ## Phase 7: release engineering
 
@@ -3286,7 +3287,7 @@ Phase 52 implements deterministic historical effective discount-rate verificatio
 
 ## Approval rule
 
-Phases 0 through 13 and Phases 15 through 51 are complete. Phase 14 is
+Phases 0 through 13 and Phases 15 through 52 are complete. Phase 14 is
 planned but environment-blocked.
 Before any later phase, inspect the repository, run the existing suite,
 present the implementation and commit plan, identify documentation changes,
