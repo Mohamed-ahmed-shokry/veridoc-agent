@@ -294,3 +294,53 @@ def check_historical_discount_rate(
             },
         )
     ]
+
+
+def check_historical_purchase_order_presence(
+    invoice: InvoiceExtraction,
+    history: Sequence[HistoricalInvoice],
+) -> list[VerificationFinding]:
+    """Flag omitted PO numbers when all comparable vendor history carries a PO."""
+    if invoice.currency is None:
+        return []
+    if (
+        invoice.purchase_order_number is not None
+        and invoice.purchase_order_number.strip()
+    ):
+        return []
+
+    comparable_history = [
+        historical_invoice
+        for historical_invoice in history
+        if historical_invoice.currency == invoice.currency
+    ]
+    if len(comparable_history) < MINIMUM_HISTORY_SAMPLE_SIZE:
+        return []
+    if not all(
+        historical_invoice.purchase_order_number is not None
+        and bool(historical_invoice.purchase_order_number.strip())
+        for historical_invoice in comparable_history
+    ):
+        return []
+
+    return [
+        VerificationFinding(
+            finding_type="missing_historical_field",
+            severity="medium",
+            explanation=(
+                "Purchase order number is absent despite every comparable "
+                "historical invoice for this vendor referencing a purchase order."
+            ),
+            comparison_source="vendor_history",
+            deterministic_rule=(
+                "historically_consistent_purchase_order_number must be present"
+            ),
+            observed_value=None,
+            expected_value="purchase_order_number",
+            historical_sample_size=len(comparable_history),
+            details={
+                "field": "purchase_order_number",
+                "currency": invoice.currency,
+            },
+        )
+    ]
