@@ -572,3 +572,44 @@ def test_historical_po_presence_flags_missing_or_blank_po_and_preserves_immutabi
             "field": "purchase_order_number",
             "currency": "USD",
         }
+
+
+def test_verification_service_routes_missing_historical_po_to_review(tmp_path) -> None:
+    from datetime import date
+    from decimal import Decimal
+
+    from veridoc.persistence.sqlite import SQLiteInvoiceRepository
+    from veridoc.processing.verdict import derive_verdict
+    from veridoc.verification.service import VerificationService
+
+    repository = SQLiteInvoiceRepository(tmp_path / "reference.db")
+    repository.initialize()
+    for index in range(1, 4):
+        repository.add_invoice(
+            HistoricalInvoice(
+                vendor_key="fictional-supplies",
+                invoice_number=f"INV-PO{index}",
+                purchase_order_number=f"PO-10{index}",
+                invoice_date=date(2026, 11, index),
+                currency="USD",
+                total=Decimal("100.00"),
+            )
+        )
+
+    service = VerificationService(repository=repository)
+    invoice = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Fictional Supplies",
+        invoice_number="INV-PO99",
+        purchase_order_number=None,
+        invoice_date=date(2026, 11, 20),
+        currency="USD",
+        total=Decimal("100.00"),
+    )
+    result = service.verify(invoice, reference_date=date(2026, 11, 25))
+    assert any(
+        finding.finding_type == "missing_historical_field"
+        and finding.details.get("field") == "purchase_order_number"
+        for finding in result.findings
+    )
+    assert derive_verdict(result).status == "review_required"
