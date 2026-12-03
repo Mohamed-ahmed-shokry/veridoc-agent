@@ -4,6 +4,7 @@ from veridoc.extraction.models import InvoiceExtraction
 from veridoc.verification.field_history import (
     check_historical_currency,
     check_historical_discount_rate,
+    check_historical_purchase_order_presence,
     check_historical_tax_rate,
     check_payment_terms,
 )
@@ -489,3 +490,85 @@ def test_verification_service_routes_historical_discount_rate_mismatch_to_review
         for finding in result.findings
     )
     assert derive_verdict(result).status == "review_required"
+
+
+def _po_history(
+    *po_numbers: str | None, currency: str = "USD"
+) -> list[HistoricalInvoice]:
+    return [
+        HistoricalInvoice(
+            vendor_key="fictional-supplies",
+            invoice_number=f"INV-PO{index}",
+            purchase_order_number=po_number,
+            currency=currency,
+        )
+        for index, po_number in enumerate(po_numbers, start=1)
+    ]
+
+
+def test_historical_po_presence_skips_present_po_absent_currency_sparse_and_mixed() -> (
+    None
+):
+    consistent = _po_history("PO-1", "PO-2", "PO-3")
+
+    assert (
+        check_historical_purchase_order_presence(
+            InvoiceExtraction(document_type="invoice"),
+            consistent,
+        )
+        == []
+    )
+    assert (
+        check_historical_purchase_order_presence(
+            InvoiceExtraction(
+                document_type="invoice",
+                currency="USD",
+                purchase_order_number="PO-4",
+            ),
+            consistent,
+        )
+        == []
+    )
+
+    missing_po = InvoiceExtraction(document_type="invoice", currency="USD")
+    assert check_historical_purchase_order_presence(missing_po, consistent[:2]) == []
+    assert (
+        check_historical_purchase_order_presence(
+            missing_po, _po_history("PO-1", None, "PO-3")
+        )
+        == []
+    )
+    assert (
+        check_historical_purchase_order_presence(
+            missing_po, _po_history("PO-1", "PO-2", "PO-3", currency="EUR")
+        )
+        == []
+    )
+
+
+def test_historical_po_presence_flags_missing_or_blank_po_and_preserves_immutability() -> (
+    None
+):
+    consistent = _po_history("PO-1", "PO-2", "PO-3")
+    for raw_po in (None, "   "):
+        invoice = InvoiceExtraction(
+            document_type="invoice",
+            currency="USD",
+            purchase_order_number=raw_po,
+        )
+        snapshot = invoice.model_copy(deep=True)
+        findings = check_historical_purchase_order_presence(invoice, consistent)
+
+        assert invoice == snapshot
+        assert len(findings) == 1
+        finding = findings[0]
+        assert finding.finding_type == "missing_historical_field"
+        assert finding.severity == "medium"
+        assert finding.comparison_source == "vendor_history"
+        assert finding.observed_value is None
+        assert finding.expected_value == "purchase_order_number"
+        assert finding.historical_sample_size == 3
+        assert finding.details == {
+            "field": "purchase_order_number",
+            "currency": "USD",
+        }
