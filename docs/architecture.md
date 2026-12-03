@@ -270,9 +270,11 @@ cumulative purchase-order line-item quantity ceiling verification
 normalized purchase-order number matching
 ([ADR 0056](decisions/0056-normalized-purchase-order-number-matching.md)),
 derived unit-price purchase-order reconciliation
-([ADR 0057](decisions/0057-derived-unit-price-po-reconciliation.md)), and
+([ADR 0057](decisions/0057-derived-unit-price-po-reconciliation.md)),
 historical effective discount rate consistency verification
-([ADR 0058](decisions/0058-historical-discount-rate-consistency-verification.md)).
+([ADR 0058](decisions/0058-historical-discount-rate-consistency-verification.md)), and
+historical purchase-order presence consistency verification
+([ADR 0059](decisions/0059-historical-po-presence-consistency.md)).
 Header completeness runs first and requires `invoice_number`, `invoice_date`,
 `currency`, and `total`, because every other rule is conditional on the fields
 it evaluates and a sparse extraction would otherwise clear vacuously. Line item
@@ -299,8 +301,9 @@ historical effective tax rate consistency verification flags invoices whose effe
 potential duplicate invoice detection flags same-vendor invoices sharing an exact prior `invoice_date`, normalized `currency`, and positive `total` under a different or absent `invoice_number`,
 cumulative purchase-order line-item quantity ceiling verification flags split invoices whose cumulative billed quantity for any PO line item exceeds its authorized PO quantity even when cumulative header totals remain within the PO total,
 normalized purchase-order number matching resolves OCR and formatting PO variants across SQLite lookups and cumulative PO ceiling aggregation while preserving stored PO strings verbatim,
-derived unit-price purchase-order reconciliation derives `total_price / quantity` when an invoice or PO line item omits an explicit `unit_price` so unit-price over-billing cannot bypass PO reconciliation, and
-historical effective discount rate consistency verification flags invoices whose effective discount rate shifts beyond tolerance from a consistent-discount vendor's prior history.
+derived unit-price purchase-order reconciliation derives `total_price / quantity` when an invoice or PO line item omits an explicit `unit_price` so unit-price over-billing cannot bypass PO reconciliation,
+historical effective discount rate consistency verification flags invoices whose effective discount rate shifts beyond tolerance from a consistent-discount vendor's prior history, and
+historical purchase-order presence consistency verification flags omitted `purchase_order_number` values when every comparable historical invoice for the vendor references a purchase order.
 
 ## Typed explanation flow
 
