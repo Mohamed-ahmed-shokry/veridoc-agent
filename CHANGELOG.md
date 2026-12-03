@@ -8,6 +8,11 @@ semantic versions for tagged releases.
 
 ### Added
 
+- Phase 53 historical purchase-order presence consistency verification (ADR 0059):
+  - Architecture Decision Record 0059 documenting deterministic detection of omitted `purchase_order_number` on invoices from vendors whose comparable same-currency history (`>= 3` prior invoices) unanimously references a purchase order.
+  - Implemented `check_historical_purchase_order_presence()` in `veridoc.verification.field_history` and integrated it into `VerificationService.verify()`. Emits one `medium`-severity `missing_historical_field` finding (`details={"field": "purchase_order_number", "currency": invoice.currency}`, `historical_sample_size`) while skipping absent currency, present PO numbers, sparse history (< 3), and mixed PO/non-PO vendors.
+  - Added unit, boundary, mixed-history, immutability, and SQLite `VerificationService` integration tests in `tests/test_verification_field_history.py`.
+
 - Phase 52 historical effective discount rate consistency verification (`historical_discount_rate_mismatch`):
   - Architecture Decision Record 0058 documenting deterministic verification that an invoice's effective discount rate (`discount / subtotal`) aligns with the vendor's consistent same-currency historical discount rate within `DISCOUNT_RATE_TOLERANCE = Decimal("0.005")`.
   - `historical_discount_rate_mismatch` added to the `FindingType` literal union in `veridoc.verification.models`.
