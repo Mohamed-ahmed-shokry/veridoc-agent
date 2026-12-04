@@ -15,7 +15,7 @@ them, and otherwise follow YAGNI.
 
 ## Current phase and implementation
 
-Phase 0 through Phase 13 and Phase 15 through Phase 51 are complete. Phase 14 is
+Phase 0 through Phase 13 and Phase 15 through Phase 52 are complete. Phase 14 is
 planned but blocked on a Tesseract-equipped operator environment. The runtime
 implementation remains deliberately small:
 
@@ -350,10 +350,12 @@ implementation remains deliberately small:
   `VerificationService` integration.
 - `tests/test_verification_field_history.py` covers historical payment-term
   consistency checks, Phase 46 deterministic historical currency consistency
-  verification (ADR 0052), and Phase 47 deterministic historical effective tax rate
-  consistency verification (ADR 0053): consistent acceptance, tolerance boundary,
-  sparse/multi-rate/absent passthrough, tax-rate shift detection, input immutability,
-  and `VerificationService` integration.
+  verification (ADR 0052), Phase 47 deterministic historical effective tax rate
+  consistency verification (ADR 0053), and Phase 52 deterministic historical
+  effective discount rate consistency verification (ADR 0058): consistent
+  acceptance, tolerance boundary, sparse/multi-rate/absent passthrough,
+  tax/discount-rate shift detection, input immutability, and SQLite
+  `VerificationService` integration.
 - `tests/test_verification_repository_checks.py` covers exact/normalized duplicate
   invoice number detection as well as Phase 48 deterministic potential duplicate
   invoice detection (ADR 0054): same-vendor date/currency/total collision detection,

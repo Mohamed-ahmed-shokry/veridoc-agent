@@ -66,6 +66,7 @@ FindingType = Literal[
     "historical_currency_mismatch",
     "historical_tax_rate_mismatch",
     "potential_duplicate_invoice",
+    "historical_discount_rate_mismatch",
 ]
 
 

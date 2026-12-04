@@ -268,9 +268,11 @@ potential duplicate invoice detection
 cumulative purchase-order line-item quantity ceiling verification
 ([ADR 0055](decisions/0055-cumulative-po-line-item-quantity-ceiling.md)),
 normalized purchase-order number matching
-([ADR 0056](decisions/0056-normalized-purchase-order-number-matching.md)), and
+([ADR 0056](decisions/0056-normalized-purchase-order-number-matching.md)),
 derived unit-price purchase-order reconciliation
-([ADR 0057](decisions/0057-derived-unit-price-po-reconciliation.md)).
+([ADR 0057](decisions/0057-derived-unit-price-po-reconciliation.md)), and
+historical effective discount rate consistency verification
+([ADR 0058](decisions/0058-historical-discount-rate-consistency-verification.md)).
 Header completeness runs first and requires `invoice_number`, `invoice_date`,
 `currency`, and `total`, because every other rule is conditional on the fields
 it evaluates and a sparse extraction would otherwise clear vacuously. Line item
@@ -296,8 +298,9 @@ historical currency consistency verification flags invoices whose currency diffe
 historical effective tax rate consistency verification flags invoices whose effective tax rate shifts beyond tolerance from a consistent-rate vendor's prior history,
 potential duplicate invoice detection flags same-vendor invoices sharing an exact prior `invoice_date`, normalized `currency`, and positive `total` under a different or absent `invoice_number`,
 cumulative purchase-order line-item quantity ceiling verification flags split invoices whose cumulative billed quantity for any PO line item exceeds its authorized PO quantity even when cumulative header totals remain within the PO total,
-normalized purchase-order number matching resolves OCR and formatting PO variants across SQLite lookups and cumulative PO ceiling aggregation while preserving stored PO strings verbatim, and
-derived unit-price purchase-order reconciliation derives `total_price / quantity` when an invoice or PO line item omits an explicit `unit_price` so unit-price over-billing cannot bypass PO reconciliation.
+normalized purchase-order number matching resolves OCR and formatting PO variants across SQLite lookups and cumulative PO ceiling aggregation while preserving stored PO strings verbatim,
+derived unit-price purchase-order reconciliation derives `total_price / quantity` when an invoice or PO line item omits an explicit `unit_price` so unit-price over-billing cannot bypass PO reconciliation, and
+historical effective discount rate consistency verification flags invoices whose effective discount rate shifts beyond tolerance from a consistent-discount vendor's prior history.
 
 ## Typed explanation flow
 

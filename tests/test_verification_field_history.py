@@ -3,6 +3,7 @@
 from veridoc.extraction.models import InvoiceExtraction
 from veridoc.verification.field_history import (
     check_historical_currency,
+    check_historical_discount_rate,
     check_historical_tax_rate,
     check_payment_terms,
 )
@@ -312,5 +313,179 @@ def test_verification_service_routes_historical_tax_rate_mismatch_to_review() ->
     result = service.verify(invoice, reference_date=date(2026, 11, 23))
     assert any(
         f.finding_type == "historical_tax_rate_mismatch" for f in result.findings
+    )
+    assert derive_verdict(result).status == "review_required"
+
+
+def _discount_history(
+    *pairs: tuple[str, str], currency: str = "USD"
+) -> list[HistoricalInvoice]:
+    from decimal import Decimal
+
+    return [
+        HistoricalInvoice(
+            vendor_key="fictional-supplies",
+            invoice_number=f"INV-D{index}",
+            currency=currency,
+            subtotal=Decimal(subtotal),
+            discount=Decimal(discount),
+        )
+        for index, (subtotal, discount) in enumerate(pairs, start=1)
+    ]
+
+
+def test_historical_discount_rate_skips_absent_invalid_sparse_mixed_and_within_tolerance() -> (
+    None
+):
+    from decimal import Decimal
+
+    import pytest
+
+    history = _discount_history(
+        ("100.00", "10.00"), ("200.00", "20.00"), ("150.00", "15.00")
+    )
+
+    with pytest.raises(ValueError, match="non-negative"):
+        check_historical_discount_rate(
+            InvoiceExtraction(document_type="invoice"),
+            history,
+            tolerance=Decimal("-0.01"),
+        )
+
+    for candidate in (
+        InvoiceExtraction(
+            document_type="invoice",
+            subtotal=Decimal("100.00"),
+            discount=Decimal("0.00"),
+        ),
+        InvoiceExtraction(
+            document_type="invoice",
+            currency="USD",
+            subtotal=Decimal("100.00"),
+        ),
+        InvoiceExtraction(
+            document_type="invoice",
+            currency="USD",
+            subtotal=Decimal("0.00"),
+            discount=Decimal("0.00"),
+        ),
+        InvoiceExtraction(
+            document_type="invoice",
+            currency="USD",
+            subtotal=Decimal("100.00"),
+            discount=Decimal("-5.00"),
+        ),
+        InvoiceExtraction(
+            document_type="invoice",
+            currency="USD",
+            subtotal=Decimal("100.00"),
+            discount=Decimal("120.00"),
+        ),
+    ):
+        assert check_historical_discount_rate(candidate, history) == []
+
+    # Sparse history (< 3) and mixed-rate history emit []
+    invoice = InvoiceExtraction(
+        document_type="invoice",
+        currency="USD",
+        subtotal=Decimal("100.00"),
+        discount=Decimal("0.00"),
+    )
+    assert check_historical_discount_rate(invoice, history[:2]) == []
+    mixed = _discount_history(
+        ("100.00", "10.00"), ("100.00", "0.00"), ("100.00", "10.00")
+    )
+    assert check_historical_discount_rate(invoice, mixed) == []
+
+    # Different-currency history ignored; within tolerance passes
+    eur_history = _discount_history(
+        ("100.00", "10.00"), ("200.00", "20.00"), ("150.00", "15.00"), currency="EUR"
+    )
+    assert check_historical_discount_rate(invoice, eur_history) == []
+    within = InvoiceExtraction(
+        document_type="invoice",
+        currency="USD",
+        subtotal=Decimal("100.00"),
+        discount=Decimal("10.40"),
+    )
+    assert check_historical_discount_rate(within, history) == []
+
+
+def test_historical_discount_rate_flags_shift_and_preserves_immutability() -> None:
+    from decimal import Decimal
+
+    history = _discount_history(
+        ("100.00", "10.00"), ("200.00", "20.00"), ("150.00", "15.00")
+    )
+    invoice = InvoiceExtraction(
+        document_type="invoice",
+        currency="USD",
+        subtotal=Decimal("100.00"),
+        discount=Decimal("0.00"),
+    )
+    snapshot = invoice.model_copy(deep=True)
+
+    findings = check_historical_discount_rate(invoice, history)
+
+    assert invoice == snapshot
+    assert len(findings) == 1
+    finding = findings[0]
+    assert finding.finding_type == "historical_discount_rate_mismatch"
+    assert finding.severity == "medium"
+    assert finding.comparison_source == "vendor_history"
+    assert finding.observed_value == "0.00%"
+    assert finding.expected_value == "10.00%"
+    assert finding.historical_sample_size == 3
+    assert finding.details == {
+        "field": "discount",
+        "currency": "USD",
+        "observed_discount_rate": "0.0000",
+        "expected_discount_rate": "0.1000",
+        "tolerance": "0.005",
+    }
+
+
+def test_verification_service_routes_historical_discount_rate_mismatch_to_review(
+    tmp_path,
+) -> None:
+    from datetime import date
+    from decimal import Decimal
+
+    from veridoc.persistence.sqlite import SQLiteInvoiceRepository
+    from veridoc.processing.verdict import derive_verdict
+    from veridoc.verification.service import VerificationService
+
+    repository = SQLiteInvoiceRepository(tmp_path / "reference.db")
+    repository.initialize()
+    for index, (subtotal, discount) in enumerate(
+        (("100.00", "10.00"), ("200.00", "20.00"), ("150.00", "15.00")), start=1
+    ):
+        repository.add_invoice(
+            HistoricalInvoice(
+                vendor_key="fictional-supplies",
+                invoice_number=f"INV-D{index}",
+                invoice_date=date(2026, 11, index),
+                currency="USD",
+                subtotal=Decimal(subtotal),
+                discount=Decimal(discount),
+                total=Decimal(subtotal) - Decimal(discount),
+            )
+        )
+
+    service = VerificationService(repository=repository)
+    invoice = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Fictional Supplies",
+        invoice_number="INV-D99",
+        invoice_date=date(2026, 11, 20),
+        currency="USD",
+        subtotal=Decimal("100.00"),
+        discount=Decimal("0.00"),
+        total=Decimal("100.00"),
+    )
+    result = service.verify(invoice, reference_date=date(2026, 11, 25))
+    assert any(
+        finding.finding_type == "historical_discount_rate_mismatch"
+        for finding in result.findings
     )
     assert derive_verdict(result).status == "review_required"

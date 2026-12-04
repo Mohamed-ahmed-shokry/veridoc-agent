@@ -1916,3 +1916,34 @@ Verified results:
 | Isolated wheel smoke test | Passed isolated installation and API verification |
 | Isolated sdist smoke test | Passed isolated build, installation, and API verification |
 | Remote GitHub Actions CI (`ci.yml`) | Verified green on Draft PR #30 (including container image build) |
+
+## Phase 52 completion snapshot
+
+The Phase 52 completion gate was recorded on 2026-12-02 against the
+`phase/historical-discount-rate-consistency` branch, stacked on `phase/derived-po-unit-price`.
+
+Environment:
+
+- Windows with Python 3.12.12;
+- uv 0.9.13;
+- GitHub Actions Ubuntu runner; and
+- a clean Git worktree before and after the gate.
+
+Verified results:
+
+| Gate | Result |
+| --- | --- |
+| `git diff --check "$(git hash-object -t tree /dev/null)" HEAD` | Clean (zero whitespace errors) |
+| `uv lock --check` | Lockfile and project metadata agree (103 packages) |
+| `uv run pip-audit` | Passed (0 known vulnerabilities; `veridoc` skipped as not on PyPI) |
+| `uv run ruff check .` | Passed (All checks passed!) |
+| `uv run ruff format --check .` | All 346 files formatted |
+| `uv run mypy` | No issues found across 128 source files |
+| `uv run pytest --cov=veridoc` | 1801 passed; total branch coverage 94.41% (90% floor) |
+| `uv run pytest tests/test_documentation.py` | Local Markdown links, documented test-module inventory, and tracked whitespace hygiene test passed |
+| `uv build --clear` | Built wheel and source distribution |
+| `uv run twine check dist/*` | Both distributions passed metadata validation |
+| `uv run python scripts/check_distribution.py` | Both archives passed content, entry-point, and path-safety validation |
+| Isolated wheel smoke test | Passed isolated installation and API verification |
+| Isolated sdist smoke test | Passed isolated build, installation, and API verification |
+| Remote GitHub Actions CI (`ci.yml`) | Verified green on Draft PR #31 (including container image build) |

@@ -605,3 +605,30 @@ def test_verification_finding_accepts_potential_duplicate_invoice() -> None:
     assert finding.severity == "medium"
     assert finding.comparison_source == "invoice_register"
     assert finding.details["existing_invoice_number"] == "INV-001"
+
+
+def test_verification_finding_accepts_historical_discount_rate_mismatch() -> None:
+    finding = VerificationFinding(
+        finding_type="historical_discount_rate_mismatch",
+        severity="medium",
+        explanation=(
+            "Effective discount rate 0.00% differs from the vendor's consistent "
+            "historical discount rate 10.00%."
+        ),
+        comparison_source="vendor_history",
+        deterministic_rule="abs(discount / subtotal - historical_discount_rate) <= 0.005",
+        observed_value="0.00%",
+        expected_value="10.00%",
+        historical_sample_size=3,
+        details={
+            "field": "discount",
+            "currency": "USD",
+            "observed_discount_rate": "0.0000",
+            "expected_discount_rate": "0.1000",
+            "tolerance": "0.005",
+        },
+    )
+    assert finding.finding_type == "historical_discount_rate_mismatch"
+    assert finding.severity == "medium"
+    assert finding.historical_sample_size == 3
+    assert finding.details["expected_discount_rate"] == "0.1000"

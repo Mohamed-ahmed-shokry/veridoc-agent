@@ -74,3 +74,4 @@ Accepted decisions:
 - [0055: Cumulative purchase-order line-item quantity ceiling verification](0055-cumulative-po-line-item-quantity-ceiling.md)
 - [0056: Normalized purchase-order number matching](0056-normalized-purchase-order-number-matching.md)
 - [0057: Derived unit-price purchase-order reconciliation](0057-derived-unit-price-po-reconciliation.md)
+- [0058: Historical effective discount rate consistency verification](0058-historical-discount-rate-consistency-verification.md)

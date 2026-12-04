@@ -57,6 +57,7 @@ boundaries only and require separate approval before implementation.
 | 49 | Cumulative purchase-order line-item quantity ceiling verification (ADR 0055) | Complete |
 | 50 | Normalized purchase-order number matching (ADR 0056) | Complete |
 | 51 | Derived unit-price purchase-order reconciliation (ADR 0057) | Complete |
+| 52 | Historical effective discount rate consistency verification (ADR 0058) | Complete |
 
 ## Phase 7: release engineering
 
@@ -3218,9 +3219,75 @@ Phase 51 implements deterministic derived unit-price PO reconciliation:
 12. Record Phase 51 progress and Decision Log in `docs/PROGRESS.md`.
 13. Push micro-commits, open Draft PR, and verify remote CI is 100% green.
 
+## Phase 52: historical effective discount rate consistency verification
+
+Phase 52 adds deterministic verification that an invoice's effective discount rate (`discount / subtotal`) aligns with the vendor's established same-currency historical effective discount rate whenever at least `MINIMUM_HISTORY_SAMPLE_SIZE` (3) prior invoices share a consistent rate (ADR 0058).
+
+### Objective
+
+Existing discount checks validate bounds (`0 <= discount <= subtotal`, Phase 26). However, if a vendor consistently grants a fixed contractual discount (e.g., 10% volume rebate across prior invoices) and an incoming invoice silently drops the discount to 0% or jumps to an unusual discount rate while still balancing `subtotal + tax - discount == total` and remaining within 3-sigma of historical totals, no deterministic rule currently flags the discount-rate shift.
+
+Phase 52 implements deterministic historical effective discount-rate verification:
+1. When `invoice.currency`, `invoice.subtotal`, or `invoice.discount` is absent, or `subtotal <= 0`, or `discount < 0`, or `discount > subtotal`, emit zero findings.
+2. When fewer than `MINIMUM_HISTORY_SAMPLE_SIZE` (3) same-currency historical invoices have valid discount rates, or when historical rates vary beyond `DISCOUNT_RATE_TOLERANCE` (`0.005`), emit zero findings.
+3. When historical rates are consistent within tolerance and `abs(observed_rate - expected_rate) > tolerance`, emit one `medium`-severity `historical_discount_rate_mismatch` finding with `comparison_source="vendor_history"`, `historical_sample_size`, formatted percentage `observed_value` / `expected_value`, and structured details (`field="discount"`, `currency`, `observed_discount_rate`, `expected_discount_rate`, `tolerance`).
+4. Integrate `check_historical_discount_rate(invoice, history)` into `VerificationService.verify()`, routing unexpected discount-rate shifts to `review_required`.
+
+### Scope
+
+- Architecture Decision Record 0058.
+- Add `historical_discount_rate_mismatch` to `FindingType` union in `src/veridoc/verification/models.py`.
+- Constants `DISCOUNT_RATE_TOLERANCE`, `DISCOUNT_RATE_PRECISION`, helper `_derive_discount_rate`, and pure rule `check_historical_discount_rate(invoice, history, *, tolerance=DISCOUNT_RATE_TOLERANCE)` in `src/veridoc/verification/field_history.py`.
+- Integration into `VerificationService.verify()` in `src/veridoc/verification/service.py`.
+- Unit, edge-case, immutability, and SQLite `VerificationService` integration tests in `tests/test_verification_models.py` and `tests/test_verification_field_history.py`.
+- Documentation, roadmap status, progress record, and release evidence updates.
+
+### Acceptance criteria
+
+1. `historical_discount_rate_mismatch` is a recognized `FindingType` literal union member.
+2. Absent `currency`, `subtotal`, or `discount`, or `subtotal <= 0`, `discount < 0`, or `discount > subtotal` emits `[]`.
+3. Fewer than 3 same-currency historical discount-rate observations emit `[]`.
+4. Mixed-rate history (range `> tolerance`) emits `[]`.
+5. Consistent rate within `tolerance` (default `0.005`) emits `[]`.
+6. Divergent rate beyond `tolerance` emits one `historical_discount_rate_mismatch` finding (`severity="medium"`, `comparison_source="vendor_history"`, `historical_sample_size`, and structured details).
+7. Negative `tolerance` raises `ValueError`.
+8. Input `InvoiceExtraction` and `history` remain strictly immutable.
+9. `VerificationService.verify()` routes discount-rate mismatches to `review_required`.
+10. All local CI-parity checks and remote CI workflow runs pass 100%.
+
+### Validation plan
+
+- Run `uv run pytest tests/test_verification_models.py tests/test_verification_field_history.py tests/test_documentation.py`.
+- Run `uv run ruff check .`, `uv run ruff format --check .`, and `uv run mypy`.
+- Run `uv run pytest --cov=veridoc` (>= 90% branch coverage).
+- Run distribution checks (`uv build --clear`, `twine check`, `check_distribution.py`, `smoke_distribution.py`).
+- Push phase branch, open Draft PR, and verify remote GitHub Actions CI passes 100%.
+
+### Exclusions
+
+- Per-line-item promotional discount modeling or contract-tier volume lookup tables.
+- Emitting duplicate `insufficient_history` findings.
+
+### Micro-task breakdown
+
+1. Add Phase 52 specification to `docs/roadmap.md`.
+2. Record ADR 0058 in `docs/decisions/0058-historical-discount-rate-consistency-verification.md`.
+3. Register ADR 0058 in `docs/decisions/README.md`.
+4. Add `historical_discount_rate_mismatch` to `FindingType` in `src/veridoc/verification/models.py`.
+5. Add model acceptance test in `tests/test_verification_models.py`.
+6. Add `DISCOUNT_RATE_TOLERANCE`, `DISCOUNT_RATE_PRECISION`, and `_derive_discount_rate` in `src/veridoc/verification/field_history.py`.
+7. Implement `check_historical_discount_rate` in `src/veridoc/verification/field_history.py`.
+8. Integrate `check_historical_discount_rate` into `VerificationService.verify()` in `src/veridoc/verification/service.py`.
+9. Add unit, boundary, immutability, and SQLite `VerificationService` integration tests in `tests/test_verification_field_history.py`.
+10. Update documentation (`docs/architecture.md`, `CHANGELOG.md`, `README.md`, `AGENTS.md`).
+11. Mark Phase 52 complete in `docs/roadmap.md` status table and approval rule.
+12. Record Phase 52 completion snapshot in `docs/release-evidence.md`.
+13. Record Phase 52 progress and Decision Log in `docs/PROGRESS.md`.
+14. Push micro-commits, open Draft PR, and verify remote CI is 100% green.
+
 ## Approval rule
 
-Phases 0 through 13 and Phases 15 through 51 are complete. Phase 14 is
+Phases 0 through 13 and Phases 15 through 52 are complete. Phase 14 is
 planned but environment-blocked.
 Before any later phase, inspect the repository, run the existing suite,
 present the implementation and commit plan, identify documentation changes,
