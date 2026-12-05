@@ -58,6 +58,7 @@ boundaries only and require separate approval before implementation.
 | 50 | Normalized purchase-order number matching (ADR 0056) | Complete |
 | 51 | Derived unit-price purchase-order reconciliation (ADR 0057) | Complete |
 | 52 | Historical effective discount rate consistency verification (ADR 0058) | Complete |
+| 53 | Historical purchase-order presence consistency verification (ADR 0059) | Complete |
 
 ## Phase 7: release engineering
 
@@ -3285,9 +3286,70 @@ Phase 52 implements deterministic historical effective discount-rate verificatio
 13. Record Phase 52 progress and Decision Log in `docs/PROGRESS.md`.
 14. Push micro-commits, open Draft PR, and verify remote CI is 100% green.
 
+## Phase 53: historical purchase-order presence consistency verification
+
+Phase 53 adds deterministic detection of omitted `purchase_order_number` on invoices from vendors whose comparable same-currency history (`>= MINIMUM_HISTORY_SAMPLE_SIZE` prior invoices) consistently references a purchase order, closing the PO-bypass omission gap (ADR 0059).
+
+### Objective
+
+Veridoc enforces PO existence, currency, total, line-item quantity, derived unit-price, and cumulative ceiling reconciliation whenever `invoice.purchase_order_number` is present. However, if a vendor that always bills under purchase orders (`100%` of `>= 3` prior same-currency invoices carry a non-blank `purchase_order_number`) submits an invoice omitting `purchase_order_number` (intentionally to bypass PO authorization controls, or due to an OCR omission), every PO rule skips and the invoice can receive an unearned `clear` verdict.
+
+Phase 53 implements deterministic historical purchase-order presence verification:
+1. When `invoice.currency` is absent, or `invoice.purchase_order_number` is present and non-blank, emit zero findings.
+2. When fewer than `MINIMUM_HISTORY_SAMPLE_SIZE` (3) same-currency historical invoices exist, or any comparable historical invoice omits `purchase_order_number` (meaning non-PO billing is routine for this vendor), emit zero findings.
+3. When all `>= 3` comparable same-currency historical invoices carry a non-blank `purchase_order_number` and the incoming invoice omits it (or has only whitespace), emit one `medium`-severity `missing_historical_field` finding with `comparison_source="vendor_history"`, `historical_sample_size`, and structured `details={"field": "purchase_order_number", "currency": invoice.currency}`.
+4. Integrate `check_historical_purchase_order_presence(invoice, history)` into `VerificationService.verify()`, routing PO omissions on PO-consistent vendors to `review_required`.
+
+### Scope
+
+- Architecture Decision Record 0059.
+- Pure rule `check_historical_purchase_order_presence(invoice, history)` in `src/veridoc/verification/field_history.py` (reusing existing `FindingType` literal `"missing_historical_field"`).
+- Integration into `VerificationService.verify()` in `src/veridoc/verification/service.py`.
+- Unit, edge-case (present PO, absent currency, sparse history, mixed PO/non-PO history, cross-currency history, whitespace PO, immutability), and SQLite `VerificationService` integration tests in `tests/test_verification_field_history.py`.
+- Documentation, roadmap status, progress record, and release evidence updates.
+
+### Acceptance criteria
+
+1. When `invoice.currency` is `None` or `invoice.purchase_order_number` is non-blank, emits `[]`.
+2. When fewer than 3 same-currency historical invoices exist, emits `[]`.
+3. When any comparable same-currency historical invoice omits `purchase_order_number` (mixed PO/non-PO vendor), emits `[]`.
+4. When at least 3 comparable same-currency historical invoices all carry a non-blank `purchase_order_number` and `invoice.purchase_order_number` is `None` or blank, emits one `medium`-severity `missing_historical_field` finding (`comparison_source="vendor_history"`, `historical_sample_size`, `details={"field": "purchase_order_number", "currency": invoice.currency}`).
+5. Different-currency historical invoices do not count toward the sample size.
+6. Input `InvoiceExtraction` and `history` remain strictly immutable.
+7. `VerificationService.verify()` routes missing historical PO numbers to `review_required`.
+8. All local CI-parity checks and remote CI workflow runs pass 100%.
+
+### Validation plan
+
+- Run `uv run pytest tests/test_verification_field_history.py tests/test_verification_service.py tests/test_documentation.py`.
+- Run `uv run ruff check .`, `uv run ruff format --check .`, and `uv run mypy`.
+- Run `uv run pytest --cov=veridoc` (>= 90% branch coverage).
+- Run distribution checks (`uv build --clear`, `twine check`, `check_distribution.py`, `smoke_distribution.py`).
+- Push phase branch, open Draft PR, and verify remote GitHub Actions CI passes 100%.
+
+### Exclusions
+
+- Requiring a PO on new vendors with fewer than 3 historical invoices (would generate false positives on non-PO service vendors).
+- Changing `check_payment_terms` severity or behavior.
+
+### Micro-task breakdown
+
+1. Add Phase 53 specification to `docs/roadmap.md`.
+2. Record ADR 0059 in `docs/decisions/0059-historical-po-presence-consistency.md`.
+3. Register ADR 0059 in `docs/decisions/README.md`.
+4. Implement `check_historical_purchase_order_presence` in `src/veridoc/verification/field_history.py`.
+5. Integrate `check_historical_purchase_order_presence` into `VerificationService.verify()` in `src/veridoc/verification/service.py`.
+6. Add unit, boundary, mixed-history, and immutability tests in `tests/test_verification_field_history.py`.
+7. Add SQLite `VerificationService` + verdict integration test in `tests/test_verification_field_history.py`.
+8. Update documentation (`docs/architecture.md`, `CHANGELOG.md`, `README.md`, `AGENTS.md`).
+9. Mark Phase 53 complete in `docs/roadmap.md` status table and approval rule.
+10. Record Phase 53 completion snapshot in `docs/release-evidence.md`.
+11. Record Phase 53 progress and Decision Log in `docs/PROGRESS.md`.
+12. Push micro-commits, open Draft PR, and verify remote CI is 100% green.
+
 ## Approval rule
 
-Phases 0 through 13 and Phases 15 through 52 are complete. Phase 14 is
+Phases 0 through 13 and Phases 15 through 53 are complete. Phase 14 is
 planned but environment-blocked.
 Before any later phase, inspect the repository, run the existing suite,
 present the implementation and commit plan, identify documentation changes,
