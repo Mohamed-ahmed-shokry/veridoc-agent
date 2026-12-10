@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Final
 
 from veridoc.extraction.models import InvoiceExtraction
 from veridoc.verification.history import MINIMUM_HISTORY_SAMPLE_SIZE
-from veridoc.verification.models import VerificationFinding
+from veridoc.verification.models import FindingSeverity, VerificationFinding
 from veridoc.verification.references import HistoricalInvoice
 
 
@@ -360,3 +360,82 @@ def _derive_credit_window_days(
     if days < 0:
         return None
     return days
+
+
+def _format_days(days: int) -> str:
+    return f"{days} day" if days == 1 else f"{days} days"
+
+
+def check_historical_credit_window(
+    invoice: InvoiceExtraction,
+    history: Sequence[HistoricalInvoice],
+    *,
+    tolerance_days: int = CREDIT_WINDOW_TOLERANCE_DAYS,
+) -> list[VerificationFinding]:
+    """Flag invoices whose credit window diverges from consistent vendor history."""
+    if tolerance_days < 0:
+        raise ValueError("tolerance_days must be non-negative.")
+    if invoice.currency is None:
+        return []
+
+    observed_days = _derive_credit_window_days(invoice.invoice_date, invoice.due_date)
+    if observed_days is None:
+        return []
+
+    historical_windows: list[int] = []
+    for historical_invoice in history:
+        if historical_invoice.currency != invoice.currency:
+            continue
+        window = _derive_credit_window_days(
+            historical_invoice.invoice_date, historical_invoice.due_date
+        )
+        if window is not None:
+            historical_windows.append(window)
+
+    if len(historical_windows) < MINIMUM_HISTORY_SAMPLE_SIZE:
+        return []
+
+    if max(historical_windows) - min(historical_windows) > tolerance_days:
+        return []
+
+    expected_days = int(
+        (
+            Decimal(sum(historical_windows)) / Decimal(len(historical_windows))
+        ).to_integral_value(rounding=ROUND_HALF_UP)
+    )
+    discrepancy_days = observed_days - expected_days
+    if abs(discrepancy_days) <= tolerance_days:
+        return []
+
+    is_accelerated = discrepancy_days < 0
+    severity: FindingSeverity = "high" if is_accelerated else "medium"
+    observed_label = _format_days(observed_days)
+    expected_label = _format_days(expected_days)
+    direction = "shorter" if is_accelerated else "longer"
+    return [
+        VerificationFinding(
+            finding_type="historical_credit_window_mismatch",
+            severity=severity,
+            explanation=(
+                f"Invoice credit window of {observed_label} is {direction} than the "
+                f"vendor's consistent historical credit window of {expected_label}."
+            ),
+            comparison_source="vendor_history",
+            deterministic_rule=(
+                f"abs((due_date - invoice_date).days - historical_credit_window_days) "
+                f"<= {tolerance_days}"
+            ),
+            observed_value=observed_label,
+            expected_value=expected_label,
+            historical_sample_size=len(historical_windows),
+            details={
+                "field": "due_date",
+                "currency": invoice.currency,
+                "observed_credit_window_days": observed_days,
+                "expected_credit_window_days": expected_days,
+                "discrepancy_days": discrepancy_days,
+                "tolerance_days": tolerance_days,
+                "is_accelerated": is_accelerated,
+            },
+        )
+    ]
