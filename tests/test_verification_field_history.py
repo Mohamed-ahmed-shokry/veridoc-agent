@@ -808,3 +808,48 @@ def test_historical_credit_window_preserves_immutability_and_validates_tolerance
 
     with pytest.raises(ValueError, match="non-negative"):
         check_historical_credit_window(invoice, consistent, tolerance_days=-1)
+
+
+def test_verification_service_routes_historical_credit_window_mismatch_to_review(
+    tmp_path,
+) -> None:
+    from datetime import date, timedelta
+    from decimal import Decimal
+
+    from veridoc.persistence.sqlite import SQLiteInvoiceRepository
+    from veridoc.processing.verdict import derive_verdict
+    from veridoc.verification.service import VerificationService
+
+    repository = SQLiteInvoiceRepository(tmp_path / "reference.db")
+    repository.initialize()
+    for index in range(1, 4):
+        issue = date(2026, 9, index * 5)
+        repository.add_invoice(
+            HistoricalInvoice(
+                vendor_key="fictional-supplies",
+                invoice_number=f"INV-CW{index}",
+                invoice_date=issue,
+                due_date=issue + timedelta(days=30),
+                currency="USD",
+                total=Decimal("100.00"),
+            )
+        )
+
+    service = VerificationService(repository=repository)
+    invoice = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Fictional Supplies",
+        invoice_number="INV-CW99",
+        invoice_date=date(2026, 11, 20),
+        due_date=date(2026, 11, 25),
+        currency="USD",
+        total=Decimal("100.00"),
+    )
+    result = service.verify(invoice, reference_date=date(2026, 11, 22))
+    assert any(
+        finding.finding_type == "historical_credit_window_mismatch"
+        and finding.severity == "high"
+        and finding.details.get("is_accelerated") is True
+        for finding in result.findings
+    )
+    assert derive_verdict(result).status == "review_required"
