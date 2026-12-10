@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Final
 
@@ -344,3 +345,18 @@ def check_historical_purchase_order_presence(
             },
         )
     ]
+
+
+CREDIT_WINDOW_TOLERANCE_DAYS: Final[int] = 3
+
+
+def _derive_credit_window_days(
+    invoice_date: date | None,
+    due_date: date | None,
+) -> int | None:
+    if invoice_date is None or due_date is None:
+        return None
+    days = (due_date - invoice_date).days
+    if days < 0:
+        return None
+    return days
