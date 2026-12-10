@@ -778,3 +778,33 @@ def test_historical_credit_window_flags_accelerated_and_extended_windows() -> No
     assert "longer" in extended[0].explanation
     assert extended[0].details["discrepancy_days"] == 60
     assert extended[0].details["is_accelerated"] is False
+
+
+def test_historical_credit_window_preserves_immutability_and_validates_tolerance() -> (
+    None
+):
+    from datetime import date
+
+    import pytest
+
+    consistent = _credit_window_history(30, 30, 30)
+    invoice = InvoiceExtraction(
+        document_type="invoice",
+        currency="USD",
+        invoice_date=date(2026, 11, 1),
+        due_date=date(2026, 12, 2),
+    )
+    invoice_snapshot = invoice.model_copy(deep=True)
+    history_snapshot = [item.model_copy(deep=True) for item in consistent]
+
+    # Within default 3-day tolerance, but flagged under strict tolerance_days=0
+    assert check_historical_credit_window(invoice, consistent) == []
+    strict = check_historical_credit_window(invoice, consistent, tolerance_days=0)
+    assert len(strict) == 1
+    assert strict[0].details["tolerance_days"] == 0
+    assert strict[0].details["discrepancy_days"] == 1
+    assert invoice == invoice_snapshot
+    assert consistent == history_snapshot
+
+    with pytest.raises(ValueError, match="non-negative"):
+        check_historical_credit_window(invoice, consistent, tolerance_days=-1)
