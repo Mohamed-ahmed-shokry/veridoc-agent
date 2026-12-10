@@ -632,3 +632,32 @@ def test_verification_finding_accepts_historical_discount_rate_mismatch() -> Non
     assert finding.severity == "medium"
     assert finding.historical_sample_size == 3
     assert finding.details["expected_discount_rate"] == "0.1000"
+
+
+def test_verification_finding_accepts_historical_credit_window_mismatch() -> None:
+    finding = VerificationFinding(
+        finding_type="historical_credit_window_mismatch",
+        severity="high",
+        explanation=(
+            "Invoice credit window of 5 days is shorter than the vendor's "
+            "consistent historical credit window of 30 days."
+        ),
+        comparison_source="vendor_history",
+        deterministic_rule="abs((due_date - invoice_date).days - historical_credit_window_days) <= 3",
+        observed_value="5 days",
+        expected_value="30 days",
+        historical_sample_size=3,
+        details={
+            "field": "due_date",
+            "currency": "USD",
+            "observed_credit_window_days": 5,
+            "expected_credit_window_days": 30,
+            "discrepancy_days": -25,
+            "tolerance_days": 3,
+            "is_accelerated": True,
+        },
+    )
+    assert finding.finding_type == "historical_credit_window_mismatch"
+    assert finding.severity == "high"
+    assert finding.historical_sample_size == 3
+    assert finding.details["is_accelerated"] is True
