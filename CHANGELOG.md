@@ -8,6 +8,12 @@ semantic versions for tagged releases.
 
 ### Added
 
+- Phase 54 historical credit window consistency verification (`historical_credit_window_mismatch`, ADR 0060):
+  - Architecture Decision Record 0060 documenting deterministic verification that an invoice's credit window (`due_date - invoice_date`) aligns with the vendor's consistent same-currency historical credit window within `CREDIT_WINDOW_TOLERANCE_DAYS = 3`.
+  - `historical_credit_window_mismatch` added to the `FindingType` literal union in `veridoc.verification.models`.
+  - Implemented `_derive_credit_window_days()` and `check_historical_credit_window()` in `veridoc.verification.field_history` and integrated it into `VerificationService.verify()`. Emits one `high`-severity finding for accelerated credit windows (`observed_days < expected_days - tolerance_days`) and one `medium`-severity finding for extended credit windows (`observed_days > expected_days + tolerance_days`) with `comparison_source="vendor_history"`, `historical_sample_size`, and structured `details`, while skipping absent/inverted dates, sparse history (< 3), and variable-window vendors.
+  - Added model contract, unit, tolerance boundary, directional severity, immutability, custom-tolerance, and SQLite `VerificationService` integration tests in `tests/test_verification_models.py` and `tests/test_verification_field_history.py`.
+
 - Phase 53 historical purchase-order presence consistency verification (ADR 0059):
   - Architecture Decision Record 0059 documenting deterministic detection of omitted `purchase_order_number` on invoices from vendors whose comparable same-currency history (`>= 3` prior invoices) unanimously references a purchase order.
   - Implemented `check_historical_purchase_order_presence()` in `veridoc.verification.field_history` and integrated it into `VerificationService.verify()`. Emits one `medium`-severity `missing_historical_field` finding (`details={"field": "purchase_order_number", "currency": invoice.currency}`, `historical_sample_size`) while skipping absent currency, present PO numbers, sparse history (< 3), and mixed PO/non-PO vendors.
