@@ -731,3 +731,50 @@ def test_historical_credit_window_skips_absent_inverted_sparse_variable_and_with
         )
         == []
     )
+
+
+def test_historical_credit_window_flags_accelerated_and_extended_windows() -> None:
+    from datetime import date
+
+    consistent = _credit_window_history(30, 30, 30)
+
+    accelerated_invoice = InvoiceExtraction(
+        document_type="invoice",
+        currency="USD",
+        invoice_date=date(2026, 11, 1),
+        due_date=date(2026, 11, 2),
+    )
+    accelerated = check_historical_credit_window(accelerated_invoice, consistent)
+    assert len(accelerated) == 1
+    assert accelerated[0].finding_type == "historical_credit_window_mismatch"
+    assert accelerated[0].severity == "high"
+    assert accelerated[0].comparison_source == "vendor_history"
+    assert accelerated[0].observed_value == "1 day"
+    assert accelerated[0].expected_value == "30 days"
+    assert accelerated[0].historical_sample_size == 3
+    assert "shorter" in accelerated[0].explanation
+    assert accelerated[0].details == {
+        "field": "due_date",
+        "currency": "USD",
+        "observed_credit_window_days": 1,
+        "expected_credit_window_days": 30,
+        "discrepancy_days": -29,
+        "tolerance_days": 3,
+        "is_accelerated": True,
+    }
+
+    extended_invoice = InvoiceExtraction(
+        document_type="invoice",
+        currency="USD",
+        invoice_date=date(2026, 11, 1),
+        due_date=date(2027, 1, 30),
+    )
+    extended = check_historical_credit_window(extended_invoice, consistent)
+    assert len(extended) == 1
+    assert extended[0].finding_type == "historical_credit_window_mismatch"
+    assert extended[0].severity == "medium"
+    assert extended[0].observed_value == "90 days"
+    assert extended[0].expected_value == "30 days"
+    assert "longer" in extended[0].explanation
+    assert extended[0].details["discrepancy_days"] == 60
+    assert extended[0].details["is_accelerated"] is False
