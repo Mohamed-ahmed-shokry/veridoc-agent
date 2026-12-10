@@ -59,6 +59,7 @@ boundaries only and require separate approval before implementation.
 | 51 | Derived unit-price purchase-order reconciliation (ADR 0057) | Complete |
 | 52 | Historical effective discount rate consistency verification (ADR 0058) | Complete |
 | 53 | Historical purchase-order presence consistency verification (ADR 0059) | Complete |
+| 54 | Historical credit window consistency verification (ADR 0060) | Complete |
 
 ## Phase 7: release engineering
 
@@ -3418,7 +3419,7 @@ Phase 54 implements deterministic historical credit-window consistency verificat
 
 ## Approval rule
 
-Phases 0 through 13 and Phases 15 through 53 are complete. Phase 14 is
+Phases 0 through 13 and Phases 15 through 54 are complete. Phase 14 is
 planned but environment-blocked.
 Before any later phase, inspect the repository, run the existing suite,
 present the implementation and commit plan, identify documentation changes,
