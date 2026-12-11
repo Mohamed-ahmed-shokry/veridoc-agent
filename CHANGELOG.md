@@ -8,6 +8,13 @@ semantic versions for tagged releases.
 
 ### Added
 
+- Phase 55 purchase-order line-item total-price ceiling verification (ADR 0061) and dependency security remediation:
+  - Remediated 4 newly disclosed `orjson 3.12.0` CVEs (`PYSEC-2026-4403` through `PYSEC-2026-4406`) in `uv.lock` by upgrading `langgraph-sdk` (`0.4.10 -> 0.4.16`) and `langsmith` (`0.11.2 -> 0.16.12`), replacing `orjson` with `meteorjson 3.13.0` and restoring 0-vulnerability `pip-audit` CI.
+  - Architecture Decision Record 0061 documenting one-sided `total_price` ceilings on matched purchase-order line items for both single invoices and cumulative split milestone invoices.
+  - Extended `_check_line_items()` in `veridoc.verification.purchase_orders` to emit a `high`-severity `purchase_order_mismatch` (`details={"field": "line_item_total_price", "line_item_index": index}`) when `invoice.line_item.total_price > purchase_order.line_item.total_price` under comparable currencies without duplicating `line_item_quantity` or `line_item_unit_price` findings.
+  - Added `_authorized_po_line_totals()`, `_prior_po_line_totals()`, and `_check_line_item_total_ceilings()` in `veridoc.verification.purchase_orders` and wired them into `check_purchase_order_ceiling()`, emitting `high`-severity `purchase_order_mismatch` (`details={"field": "purchase_order_billed_line_item_total", "line_item_key": key, "prior_invoice_count": prior_count}`) across normalized PO variants while deduplicating keys already flagged by cumulative quantity ceilings.
+  - Added single-invoice, cumulative split-invoice, exclusion/deduplication, immutability, and SQLite `VerificationService` integration tests in `tests/test_verification_purchase_orders.py`.
+
 - Phase 54 historical credit window consistency verification (`historical_credit_window_mismatch`, ADR 0060):
   - Architecture Decision Record 0060 documenting deterministic verification that an invoice's credit window (`due_date - invoice_date`) aligns with the vendor's consistent same-currency historical credit window within `CREDIT_WINDOW_TOLERANCE_DAYS = 3`.
   - `historical_credit_window_mismatch` added to the `FindingType` literal union in `veridoc.verification.models`.
