@@ -212,6 +212,57 @@ def _prior_po_line_quantities(
     return prior_quantities, prior_invoice_counts
 
 
+def _authorized_po_line_totals(
+    purchase_order_line_items: Sequence[ReferenceLineItem],
+) -> dict[str, Decimal]:
+    """Sum authorized PO total_price per line-item key, skipping keys with None."""
+    totals: dict[str, Decimal] = {}
+    unknown_keys: set[str] = set()
+    for item in purchase_order_line_items:
+        key = line_item_key(item.product_identifier, item.description)
+        if key is None:
+            continue
+        if item.total_price is None:
+            unknown_keys.add(key)
+            totals.pop(key, None)
+            continue
+        if key not in unknown_keys:
+            totals[key] = totals.get(key, Decimal(0)) + item.total_price
+    return totals
+
+
+def _prior_po_line_totals(
+    invoice: InvoiceExtraction,
+    history: Sequence[HistoricalInvoice],
+    tracked_keys: set[str],
+) -> tuple[dict[str, Decimal], dict[str, int]]:
+    """Aggregate prior billed totals and invoice counts per tracked line-item key."""
+    prior_totals: dict[str, Decimal] = {}
+    prior_invoice_counts: dict[str, int] = {}
+    canonical_po = normalize_purchase_order_number(invoice.purchase_order_number)
+    if canonical_po is None:
+        return prior_totals, prior_invoice_counts
+    for prior in history:
+        if normalize_purchase_order_number(prior.purchase_order_number) != canonical_po:
+            continue
+        if (
+            invoice.currency is not None
+            and prior.currency is not None
+            and prior.currency != invoice.currency
+        ):
+            continue
+        seen_in_prior: set[str] = set()
+        for item in prior.line_items:
+            key = line_item_key(item.product_identifier, item.description)
+            if key is None or item.total_price is None or key not in tracked_keys:
+                continue
+            prior_totals[key] = prior_totals.get(key, Decimal(0)) + item.total_price
+            seen_in_prior.add(key)
+        for key in seen_in_prior:
+            prior_invoice_counts[key] = prior_invoice_counts.get(key, 0) + 1
+    return prior_totals, prior_invoice_counts
+
+
 def _check_line_item_quantity_ceilings(
     invoice: InvoiceExtraction,
     purchase_order: PurchaseOrder,
