@@ -3417,6 +3417,69 @@ Phase 54 implements deterministic historical credit-window consistency verificat
 13. Record Phase 54 progress and Decision Log in `docs/PROGRESS.md`.
 14. Push micro-commits, open Draft PR, and verify remote CI is 100% green.
 
+## Phase 55: purchase-order line-item total-price ceiling verification
+
+Phase 55 closes the lump-sum and service purchase-order line-item over-billing gap by enforcing one-sided `total_price` ceilings on matched PO line items — both for single invoices (`check_purchase_order`) and cumulatively across split milestone invoices (`check_purchase_order_ceiling`) (ADR 0061) — and remediates the transitive `orjson 3.12.0` CVEs blocking `pip-audit` CI.
+
+### Objective
+
+Veridoc validates PO line-item `quantity` ceilings (single-invoice in ADR 0026; cumulative in ADR 0055) and `unit_price` equality (exact and derived in ADR 0057). However, service, retainer, and milestone PO line items frequently omit `quantity` and `unit_price`, specifying only `total_price`. Today, neither `check_purchase_order` nor `check_purchase_order_ceiling` compares line-item `total_price` against the PO's authorized `total_price`, allowing a supplier to over-bill an individual lump-sum line item (on one invoice or across split milestone invoices) whenever the overall invoice total remains within `purchase_order.total` (or when `purchase_order.total` is omitted).
+
+Phase 55 implements deterministic PO line-item total-price ceiling verification:
+1. Remediate the 4 newly disclosed `orjson 3.12.0` CVEs (`PYSEC-2026-4403` through `PYSEC-2026-4406`) in `uv.lock` by upgrading `langgraph-sdk` and `langsmith` (which replace `orjson` with `meteorjson`).
+2. Extend `_check_line_items` in `src/veridoc/verification/purchase_orders.py` to accept `comparable_amounts: bool` and emit a `high`-severity `purchase_order_mismatch` (`details={"field": "line_item_total_price", "line_item_index": index}`) when `_comparable_amounts(invoice, purchase_order)` holds, neither `line_item_quantity` nor `line_item_unit_price` already flagged that line item, and `invoice_line_item.total_price > po_line_item.total_price`.
+3. Add `_authorized_po_line_totals`, `_prior_po_line_totals`, and `_check_line_item_total_ceilings` in `src/veridoc/verification/purchase_orders.py` and invoke them from `check_purchase_order_ceiling`, emitting `high`-severity `purchase_order_mismatch` (`details={"field": "purchase_order_billed_line_item_total", "line_item_key": key, "prior_invoice_count": prior_count}`) when cumulative split-invoice line-item `total_price` exceeds the PO's authorized `total_price` for any line-item key not already flagged by cumulative quantity ceiling.
+
+### Scope
+
+- Dependency lockfile remediation for `orjson` CVEs (`uv.lock`).
+- Architecture Decision Record 0061 (`docs/decisions/0061-po-line-item-total-price-ceiling.md`).
+- Single-invoice and cumulative PO line-item total-price ceiling helpers and checks in `src/veridoc/verification/purchase_orders.py`.
+- Unit, boundary, currency-mismatch, partial-metadata, deduplication, immutability, and SQLite `VerificationService` integration tests in `tests/test_verification_purchase_orders.py`.
+- Documentation, roadmap status, progress record, and release evidence updates.
+
+### Acceptance criteria
+
+1. `uv run pip-audit` passes with 0 known vulnerabilities after remediating `orjson`.
+2. Single-invoice lump-sum/service PO line items with `invoice.line_item.total_price <= po.line_item.total_price`, absent `total_price`, or mismatched currencies emit `[]` for `line_item_total_price`.
+3. Single-invoice PO line items with `invoice.line_item.total_price > po.line_item.total_price` under comparable currencies emit one `high`-severity `purchase_order_mismatch` with `details={"field": "line_item_total_price", "line_item_index": index}`, without duplicating findings when `line_item_quantity` or `line_item_unit_price` already flagged the same line item.
+4. Cumulative split invoices against a PO whose summed line-item `total_price` exceeds the PO's authorized `total_price` for a key emit one `high`-severity `purchase_order_mismatch` with `details={"field": "purchase_order_billed_line_item_total", "line_item_key": key, "prior_invoice_count": prior_count}` (including normalized PO variants and header-total-absent POs).
+5. Cumulative line-item total ceiling skips keys with `prior_invoice_count == 0`, keys where any PO line omits `total_price`, incompatible currencies, unrelated POs, and keys already flagged by cumulative quantity ceiling.
+6. Input `InvoiceExtraction` and `history` remain strictly immutable.
+7. `VerificationService.verify()` routes both single-invoice and cumulative PO line-item total-price over-billing to `review_required`.
+8. All local CI-parity checks and remote CI workflow runs pass 100%.
+
+### Validation plan
+
+- Run `uv run pytest tests/test_verification_purchase_orders.py tests/test_documentation.py`.
+- Run `uv lock --check`, `uv run pip-audit`, `uv run ruff check .`, `uv run ruff format --check .`, and `uv run mypy`.
+- Run `uv run pytest --cov=veridoc` (>= 90% branch coverage).
+- Run distribution checks (`uv build --clear`, `twine check`, `check_distribution.py`, `smoke_distribution.py`).
+- Push phase branch, open Draft PR, and verify remote GitHub Actions CI passes 100%.
+
+### Exclusions
+
+- Flagging under-billed partial milestone invoices (`total_price < po.total_price`), which are routine partial billings.
+- Adding a new `FindingType` literal (per ADR 0026 and ADR 0055, PO authorization violations use `purchase_order_mismatch` distinguished by `details["field"]`).
+
+### Micro-task breakdown
+
+1. Remediate `orjson 3.12.0` CVEs in `uv.lock` via `langgraph-sdk`/`langsmith` upgrade.
+2. Add Phase 55 specification to `docs/roadmap.md`.
+3. Record ADR 0061 in `docs/decisions/0061-po-line-item-total-price-ceiling.md`.
+4. Register ADR 0061 in `docs/decisions/README.md`.
+5. Enforce single-invoice line-item `total_price` ceiling in `_check_line_items` in `src/veridoc/verification/purchase_orders.py`.
+6. Add `_authorized_po_line_totals` and `_prior_po_line_totals` helpers in `src/veridoc/verification/purchase_orders.py`.
+7. Implement `_check_line_item_total_ceilings` and wire it into `check_purchase_order_ceiling` in `src/veridoc/verification/purchase_orders.py`.
+8. Add single-invoice line-item total-price unit tests in `tests/test_verification_purchase_orders.py`.
+9. Add cumulative split-invoice line-item total-price ceiling unit tests in `tests/test_verification_purchase_orders.py`.
+10. Add SQLite `VerificationService` + verdict integration test in `tests/test_verification_purchase_orders.py`.
+11. Update documentation (`docs/architecture.md`, `CHANGELOG.md`, `README.md`, `AGENTS.md`).
+12. Mark Phase 55 complete in `docs/roadmap.md` status table and approval rule.
+13. Record Phase 55 completion snapshot in `docs/release-evidence.md`.
+14. Record Phase 55 progress and Decision Log in `docs/PROGRESS.md`.
+15. Push micro-commits, open Draft PR, and verify remote CI is 100% green.
+
 ## Approval rule
 
 Phases 0 through 13 and Phases 15 through 54 are complete. Phase 14 is
