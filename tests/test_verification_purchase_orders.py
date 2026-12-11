@@ -967,3 +967,76 @@ def test_purchase_order_check_enforces_single_invoice_line_item_total_ceiling() 
         "field": "line_item_total_price",
         "line_item_index": 0,
     }
+
+
+def test_purchase_order_ceiling_flags_cumulative_line_item_total_overbilling() -> None:
+    """Split milestone invoices exceeding a PO line-item total_price cap are flagged."""
+
+    class _MilestonePORepo:
+        def get_purchase_order(
+            self, vendor_key: str, purchase_order_number: str
+        ) -> PurchaseOrder | None:
+            return PurchaseOrder(
+                vendor_key=vendor_key,
+                purchase_order_number="PO-900",
+                currency="USD",
+                total="10000.00",
+                line_items=[
+                    ReferenceLineItem(
+                        product_identifier="AUDIT",
+                        total_price="5000.00",
+                    ),
+                    ReferenceLineItem(
+                        product_identifier="PENTEST",
+                        total_price="5000.00",
+                    ),
+                ],
+            )
+
+    repo = _MilestonePORepo()
+    history = [
+        HistoricalInvoice(
+            vendor_key="fictional-supplies",
+            invoice_number="INV-901",
+            purchase_order_number="PO-900",
+            currency="USD",
+            total="3000.00",
+            line_items=[
+                ReferenceLineItem(product_identifier="AUDIT", total_price="3000.00"),
+            ],
+        )
+    ]
+
+    exact_boundary = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Fictional Supplies",
+        purchase_order_number="PO-900",
+        currency="USD",
+        total="2000.00",
+        line_items=[
+            InvoiceLineItem(product_identifier="AUDIT", total_price="2000.00"),
+        ],
+    )
+    assert check_purchase_order_ceiling(exact_boundary, repo, history) == []
+
+    overbilled_variant = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Fictional Supplies",
+        purchase_order_number="po - 900",
+        currency="USD",
+        total="2500.00",
+        line_items=[
+            InvoiceLineItem(product_identifier="AUDIT", total_price="2500.00"),
+        ],
+    )
+    findings = check_purchase_order_ceiling(overbilled_variant, repo, history)
+    assert len(findings) == 1
+    assert findings[0].finding_type == "purchase_order_mismatch"
+    assert findings[0].severity == "high"
+    assert findings[0].observed_value == "5500.00"
+    assert findings[0].expected_value == "5000.00"
+    assert findings[0].details == {
+        "field": "purchase_order_billed_line_item_total",
+        "line_item_key": "product:audit",
+        "prior_invoice_count": 1,
+    }
