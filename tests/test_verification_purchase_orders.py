@@ -1040,3 +1040,92 @@ def test_purchase_order_ceiling_flags_cumulative_line_item_total_overbilling() -
         "line_item_key": "product:audit",
         "prior_invoice_count": 1,
     }
+
+
+def test_purchase_order_ceiling_skips_partial_total_metadata_and_deduplicates_qty() -> (
+    None
+):
+    """Unrelated POs, None total_price, no priors, and qty-flagged keys do not duplicate."""
+
+    class _MixedPORepo:
+        def get_purchase_order(
+            self, vendor_key: str, purchase_order_number: str
+        ) -> PurchaseOrder | None:
+            return PurchaseOrder(
+                vendor_key=vendor_key,
+                purchase_order_number=purchase_order_number,
+                currency="USD",
+                line_items=[
+                    ReferenceLineItem(description="   ", total_price="100.00"),
+                    ReferenceLineItem(
+                        product_identifier="PARTIAL", total_price="500.00"
+                    ),
+                    ReferenceLineItem(product_identifier="PARTIAL", total_price=None),
+                    ReferenceLineItem(
+                        product_identifier="STRICT", total_price="500.00"
+                    ),
+                    ReferenceLineItem(
+                        product_identifier="QTY-AND-TOT",
+                        quantity="10",
+                        total_price="500.00",
+                    ),
+                ],
+            )
+
+    repo = _MixedPORepo()
+    invoice = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Fictional Supplies",
+        purchase_order_number="PO-910",
+        currency="USD",
+        line_items=[
+            InvoiceLineItem(product_identifier="PARTIAL", total_price="400.00"),
+            InvoiceLineItem(product_identifier="STRICT", total_price="400.00"),
+            InvoiceLineItem(product_identifier="STRICT", total_price=None),
+            InvoiceLineItem(
+                product_identifier="QTY-AND-TOT",
+                quantity="6",
+                total_price="300.00",
+            ),
+        ],
+    )
+    history = [
+        HistoricalInvoice(
+            vendor_key="fictional-supplies",
+            invoice_number="INV-911",
+            purchase_order_number="PO-OTHER",
+            currency="USD",
+            line_items=[
+                ReferenceLineItem(product_identifier="STRICT", total_price="400.00"),
+            ],
+        ),
+        HistoricalInvoice(
+            vendor_key="fictional-supplies",
+            invoice_number="INV-912",
+            purchase_order_number="PO-910",
+            currency="EUR",
+            line_items=[
+                ReferenceLineItem(product_identifier="STRICT", total_price="400.00"),
+            ],
+        ),
+        HistoricalInvoice(
+            vendor_key="fictional-supplies",
+            invoice_number="INV-913",
+            purchase_order_number="PO-910",
+            currency="USD",
+            line_items=[
+                ReferenceLineItem(product_identifier="PARTIAL", total_price="400.00"),
+                ReferenceLineItem(
+                    product_identifier="QTY-AND-TOT",
+                    quantity="8",
+                    total_price="400.00",
+                ),
+            ],
+        ),
+    ]
+
+    findings = check_purchase_order_ceiling(invoice, repo, history)
+    assert [finding.details["field"] for finding in findings] == [
+        "purchase_order_billed_line_item_quantity",
+    ]
+    assert check_purchase_order_ceiling(invoice, repo, []) == []
