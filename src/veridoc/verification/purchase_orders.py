@@ -144,8 +144,22 @@ def check_purchase_order_ceiling(
                 )
             )
 
+    quantity_findings = _check_line_item_quantity_ceilings(
+        invoice, purchase_order, history
+    )
+    findings.extend(quantity_findings)
+    flagged_quantity_keys = {
+        key
+        for finding in quantity_findings
+        if isinstance(key := finding.details.get("line_item_key"), str)
+    }
     findings.extend(
-        _check_line_item_quantity_ceilings(invoice, purchase_order, history)
+        _check_line_item_total_ceilings(
+            invoice,
+            purchase_order,
+            history,
+            already_flagged_keys=flagged_quantity_keys,
+        )
     )
     return findings
 
@@ -313,6 +327,70 @@ def _check_line_item_quantity_ceilings(
                 expected_value=str(authorized_quantity),
                 details={
                     "field": "purchase_order_billed_line_item_quantity",
+                    "line_item_key": key,
+                    "prior_invoice_count": prior_count,
+                },
+            )
+        )
+    return findings
+
+
+def _check_line_item_total_ceilings(
+    invoice: InvoiceExtraction,
+    purchase_order: PurchaseOrder,
+    history: Sequence[HistoricalInvoice],
+    *,
+    already_flagged_keys: set[str] | None = None,
+) -> list[VerificationFinding]:
+    """Flag split over-billing when cumulative line-item total_price exceeds the PO."""
+    authorized_totals = _authorized_po_line_totals(purchase_order.line_items)
+    if not authorized_totals:
+        return []
+
+    excluded_keys = already_flagged_keys or set()
+    current_totals: dict[str, Decimal] = {}
+    for item in invoice.line_items:
+        key = line_item_key(item.product_identifier, item.description)
+        if (
+            key is None
+            or item.total_price is None
+            or key not in authorized_totals
+            or key in excluded_keys
+        ):
+            continue
+        current_totals[key] = current_totals.get(key, Decimal(0)) + item.total_price
+    if not current_totals:
+        return []
+
+    prior_totals, prior_invoice_counts = _prior_po_line_totals(
+        invoice, history, set(current_totals)
+    )
+    findings: list[VerificationFinding] = []
+    for key, current_total in current_totals.items():
+        prior_count = prior_invoice_counts.get(key, 0)
+        if prior_count == 0:
+            continue
+        billed_total = prior_totals[key] + current_total
+        authorized_total = authorized_totals[key]
+        if billed_total <= authorized_total:
+            continue
+        findings.append(
+            VerificationFinding(
+                finding_type="purchase_order_mismatch",
+                severity="high",
+                explanation=(
+                    "Prior invoices against this purchase order plus this invoice "
+                    f"exceed the authorized total for '{key}'."
+                ),
+                comparison_source="purchase_order",
+                deterministic_rule=(
+                    "invoiced line-item totals against a purchase order "
+                    "must not exceed the authorized total"
+                ),
+                observed_value=str(billed_total),
+                expected_value=str(authorized_total),
+                details={
+                    "field": "purchase_order_billed_line_item_total",
                     "line_item_key": key,
                     "prior_invoice_count": prior_count,
                 },
