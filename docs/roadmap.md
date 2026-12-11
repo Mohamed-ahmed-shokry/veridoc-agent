@@ -59,6 +59,7 @@ boundaries only and require separate approval before implementation.
 | 51 | Derived unit-price purchase-order reconciliation (ADR 0057) | Complete |
 | 52 | Historical effective discount rate consistency verification (ADR 0058) | Complete |
 | 53 | Historical purchase-order presence consistency verification (ADR 0059) | Complete |
+| 54 | Historical credit window consistency verification (ADR 0060) | Complete |
 
 ## Phase 7: release engineering
 
@@ -3347,9 +3348,78 @@ Phase 53 implements deterministic historical purchase-order presence verificatio
 11. Record Phase 53 progress and Decision Log in `docs/PROGRESS.md`.
 12. Push micro-commits, open Draft PR, and verify remote CI is 100% green.
 
+## Phase 54: historical credit window consistency verification
+
+Phase 54 adds deterministic detection of anomalous invoice credit windows (`due_date - invoice_date`) on invoices from vendors whose comparable same-currency history (`>= MINIMUM_HISTORY_SAMPLE_SIZE` prior invoices) exhibits a consistent credit window, closing the unstated-terms due-date acceleration and drift gap (ADR 0060).
+
+### Objective
+
+Veridoc validates stated payment terms against due dates (`check_payment_terms_due_date`, ADR 0035), exact string consistency of `payment_terms` (`check_payment_terms`), and the absolute 365-day credit-window ceiling (`check_excessive_due_date_window`, ADR 0036). However, when an invoice omits `payment_terms` (or uses unparseable wording) and compresses `due_date` relative to `invoice_date` (for example, 5 days instead of a vendor's consistent 30-day window — a classic urgent-payment acceleration signal) or unexpectedly extends it (for example, 90 days instead of 30 days), no deterministic rule flags the shift.
+
+Phase 54 implements deterministic historical credit-window consistency verification:
+1. Add `"historical_credit_window_mismatch"` to `FindingType` in `src/veridoc/verification/models.py`.
+2. Define `CREDIT_WINDOW_TOLERANCE_DAYS = 3` and `_derive_credit_window_days(invoice_date, due_date)` in `src/veridoc/verification/field_history.py`, returning `None` when either date is absent or `due_date < invoice_date`.
+3. Implement `check_historical_credit_window(invoice, history, *, tolerance_days=CREDIT_WINDOW_TOLERANCE_DAYS)`:
+   - Raise `ValueError` if `tolerance_days < 0`.
+   - Emit `[]` when `invoice.currency` is absent, when `invoice.invoice_date` or `invoice.due_date` is absent, or when `due_date < invoice_date`.
+   - Collect non-negative credit windows `(due_date - invoice_date).days` across same-currency historical invoices; emit `[]` if fewer than `MINIMUM_HISTORY_SAMPLE_SIZE` (3) exist or if `max(windows) - min(windows) > tolerance_days`.
+   - Compute deterministic expected credit window using `Decimal` `ROUND_HALF_UP`; emit `[]` if `abs(observed_days - expected_days) <= tolerance_days`.
+   - Otherwise emit one `historical_credit_window_mismatch` finding with `severity="high"` when `observed_days < expected_days` (accelerated due date) and `severity="medium"` when `observed_days > expected_days` (extended due date), `comparison_source="vendor_history"`, `historical_sample_size`, and structured `details`.
+4. Integrate `check_historical_credit_window(invoice, history)` into `VerificationService.verify()`, routing historical credit-window anomalies to `review_required`.
+
+### Scope
+
+- Architecture Decision Record 0060.
+- New `FindingType` literal `"historical_credit_window_mismatch"` in `src/veridoc/verification/models.py`.
+- Pure helper `_derive_credit_window_days` and rule `check_historical_credit_window` in `src/veridoc/verification/field_history.py`.
+- Integration into `VerificationService.verify()` in `src/veridoc/verification/service.py`.
+- Model contract test in `tests/test_verification_models.py`, plus unit, tolerance boundary, accelerated/extended severity, immutability, invalid tolerance, and SQLite `VerificationService` integration tests in `tests/test_verification_field_history.py`.
+- Documentation, roadmap status, progress record, and release evidence updates.
+
+### Acceptance criteria
+
+1. Absent `currency`, `invoice_date`, or `due_date`, or inverted dates (`due_date < invoice_date`), emits `[]`.
+2. Fewer than 3 same-currency historical invoices with valid non-negative credit windows, or variable history (`max - min > tolerance_days`), emits `[]`.
+3. Observed credit windows within `tolerance_days` (default `3` days) of the historical mean emit `[]`.
+4. Accelerated credit windows (`observed_days < expected_days - tolerance_days`) emit one `high`-severity `historical_credit_window_mismatch` finding (`is_accelerated=True`), and extended credit windows (`observed_days > expected_days + tolerance_days`) emit one `medium`-severity finding (`is_accelerated=False`), both with `comparison_source="vendor_history"`, `historical_sample_size`, and structured `details`.
+5. Different-currency historical invoices do not count toward the sample size, and negative `tolerance_days` raises `ValueError`.
+6. Input `InvoiceExtraction` and `history` remain strictly immutable.
+7. `VerificationService.verify()` routes historical credit-window mismatches to `review_required`.
+8. All local CI-parity checks and remote CI workflow runs pass 100%.
+
+### Validation plan
+
+- Run `uv run pytest tests/test_verification_models.py tests/test_verification_field_history.py tests/test_documentation.py`.
+- Run `uv run ruff check .`, `uv run ruff format --check .`, and `uv run mypy`.
+- Run `uv run pytest --cov=veridoc` (>= 90% branch coverage).
+- Run distribution checks (`uv build --clear`, `twine check`, `check_distribution.py`, `smoke_distribution.py`).
+- Push phase branch, open Draft PR, and verify remote GitHub Actions CI passes 100%.
+
+### Exclusions
+
+- Holiday calendars or country-specific banking-day schedules (the 3-day default tolerance absorbs standard weekend rolls and 28/30/31-day calendar-month differences).
+- Emitting duplicate `insufficient_history` findings.
+
+### Micro-task breakdown
+
+1. Add Phase 54 specification to `docs/roadmap.md`.
+2. Record ADR 0060 in `docs/decisions/0060-historical-credit-window-consistency.md`.
+3. Register ADR 0060 in `docs/decisions/README.md`.
+4. Add `historical_credit_window_mismatch` to `FindingType` in `src/veridoc/verification/models.py`.
+5. Add model contract test in `tests/test_verification_models.py`.
+6. Add `CREDIT_WINDOW_TOLERANCE_DAYS` and `_derive_credit_window_days` in `src/veridoc/verification/field_history.py`.
+7. Implement `check_historical_credit_window` in `src/veridoc/verification/field_history.py`.
+8. Integrate `check_historical_credit_window` into `VerificationService.verify()` in `src/veridoc/verification/service.py`.
+9. Add unit, boundary, accelerated/extended severity, immutability, custom-tolerance, and SQLite `VerificationService` integration tests in `tests/test_verification_field_history.py`.
+10. Update documentation (`docs/architecture.md`, `CHANGELOG.md`, `README.md`, `AGENTS.md`).
+11. Mark Phase 54 complete in `docs/roadmap.md` status table and approval rule.
+12. Record Phase 54 completion snapshot in `docs/release-evidence.md`.
+13. Record Phase 54 progress and Decision Log in `docs/PROGRESS.md`.
+14. Push micro-commits, open Draft PR, and verify remote CI is 100% green.
+
 ## Approval rule
 
-Phases 0 through 13 and Phases 15 through 53 are complete. Phase 14 is
+Phases 0 through 13 and Phases 15 through 54 are complete. Phase 14 is
 planned but environment-blocked.
 Before any later phase, inspect the repository, run the existing suite,
 present the implementation and commit plan, identify documentation changes,

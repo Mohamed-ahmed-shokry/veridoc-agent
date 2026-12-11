@@ -272,9 +272,11 @@ normalized purchase-order number matching
 derived unit-price purchase-order reconciliation
 ([ADR 0057](decisions/0057-derived-unit-price-po-reconciliation.md)),
 historical effective discount rate consistency verification
-([ADR 0058](decisions/0058-historical-discount-rate-consistency-verification.md)), and
+([ADR 0058](decisions/0058-historical-discount-rate-consistency-verification.md)),
 historical purchase-order presence consistency verification
-([ADR 0059](decisions/0059-historical-po-presence-consistency.md)).
+([ADR 0059](decisions/0059-historical-po-presence-consistency.md)), and
+historical credit window consistency verification
+([ADR 0060](decisions/0060-historical-credit-window-consistency.md)).
 Header completeness runs first and requires `invoice_number`, `invoice_date`,
 `currency`, and `total`, because every other rule is conditional on the fields
 it evaluates and a sparse extraction would otherwise clear vacuously. Line item

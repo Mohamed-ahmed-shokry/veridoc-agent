@@ -2,6 +2,7 @@
 
 from veridoc.extraction.models import InvoiceExtraction
 from veridoc.verification.field_history import (
+    check_historical_credit_window,
     check_historical_currency,
     check_historical_discount_rate,
     check_historical_purchase_order_presence,
@@ -610,6 +611,245 @@ def test_verification_service_routes_missing_historical_po_to_review(tmp_path) -
     assert any(
         finding.finding_type == "missing_historical_field"
         and finding.details.get("field") == "purchase_order_number"
+        for finding in result.findings
+    )
+    assert derive_verdict(result).status == "review_required"
+
+
+def _credit_window_history(
+    *windows_days: int | None,
+    currency: str | None = "USD",
+) -> list[HistoricalInvoice]:
+    from datetime import date, timedelta
+
+    base_date = date(2026, 1, 1)
+    records: list[HistoricalInvoice] = []
+    for index, window in enumerate(windows_days, start=1):
+        issue = base_date + timedelta(days=index * 5)
+        records.append(
+            HistoricalInvoice(
+                vendor_key="fictional-supplies",
+                invoice_number=f"INV-CW{index}",
+                invoice_date=issue if window is not None else None,
+                due_date=(
+                    issue + timedelta(days=window) if window is not None else None
+                ),
+                currency=currency,
+            )
+        )
+    return records
+
+
+def test_historical_credit_window_skips_absent_inverted_sparse_variable_and_within_tolerance() -> (
+    None
+):
+    from datetime import date
+
+    consistent = _credit_window_history(30, 31, 29)
+
+    assert (
+        check_historical_credit_window(
+            InvoiceExtraction(
+                document_type="invoice",
+                currency=None,
+                invoice_date=date(2026, 11, 1),
+                due_date=date(2026, 11, 6),
+            ),
+            consistent,
+        )
+        == []
+    )
+    assert (
+        check_historical_credit_window(
+            InvoiceExtraction(
+                document_type="invoice",
+                currency="USD",
+                invoice_date=date(2026, 11, 1),
+                due_date=None,
+            ),
+            consistent,
+        )
+        == []
+    )
+    assert (
+        check_historical_credit_window(
+            InvoiceExtraction(
+                document_type="invoice",
+                currency="USD",
+                invoice_date=date(2026, 11, 10),
+                due_date=date(2026, 11, 5),
+            ),
+            consistent,
+        )
+        == []
+    )
+    accelerated = InvoiceExtraction(
+        document_type="invoice",
+        currency="USD",
+        invoice_date=date(2026, 11, 1),
+        due_date=date(2026, 11, 6),
+    )
+    assert check_historical_credit_window(accelerated, consistent[:2]) == []
+    assert (
+        check_historical_credit_window(
+            accelerated, _credit_window_history(30, 30, 30, currency="EUR")
+        )
+        == []
+    )
+    assert (
+        check_historical_credit_window(
+            accelerated, _credit_window_history(30, 30, None, -5)
+        )
+        == []
+    )
+    assert (
+        check_historical_credit_window(accelerated, _credit_window_history(15, 30, 45))
+        == []
+    )
+    # Exact boundary within default 3-day tolerance (30 +/- 3 => 27 and 33)
+    assert (
+        check_historical_credit_window(
+            InvoiceExtraction(
+                document_type="invoice",
+                currency="USD",
+                invoice_date=date(2026, 11, 1),
+                due_date=date(2026, 11, 28),
+            ),
+            consistent,
+        )
+        == []
+    )
+    assert (
+        check_historical_credit_window(
+            InvoiceExtraction(
+                document_type="invoice",
+                currency="USD",
+                invoice_date=date(2026, 11, 1),
+                due_date=date(2026, 12, 4),
+            ),
+            consistent,
+        )
+        == []
+    )
+
+
+def test_historical_credit_window_flags_accelerated_and_extended_windows() -> None:
+    from datetime import date
+
+    consistent = _credit_window_history(30, 30, 30)
+
+    accelerated_invoice = InvoiceExtraction(
+        document_type="invoice",
+        currency="USD",
+        invoice_date=date(2026, 11, 1),
+        due_date=date(2026, 11, 2),
+    )
+    accelerated = check_historical_credit_window(accelerated_invoice, consistent)
+    assert len(accelerated) == 1
+    assert accelerated[0].finding_type == "historical_credit_window_mismatch"
+    assert accelerated[0].severity == "high"
+    assert accelerated[0].comparison_source == "vendor_history"
+    assert accelerated[0].observed_value == "1 day"
+    assert accelerated[0].expected_value == "30 days"
+    assert accelerated[0].historical_sample_size == 3
+    assert "shorter" in accelerated[0].explanation
+    assert accelerated[0].details == {
+        "field": "due_date",
+        "currency": "USD",
+        "observed_credit_window_days": 1,
+        "expected_credit_window_days": 30,
+        "discrepancy_days": -29,
+        "tolerance_days": 3,
+        "is_accelerated": True,
+    }
+
+    extended_invoice = InvoiceExtraction(
+        document_type="invoice",
+        currency="USD",
+        invoice_date=date(2026, 11, 1),
+        due_date=date(2027, 1, 30),
+    )
+    extended = check_historical_credit_window(extended_invoice, consistent)
+    assert len(extended) == 1
+    assert extended[0].finding_type == "historical_credit_window_mismatch"
+    assert extended[0].severity == "medium"
+    assert extended[0].observed_value == "90 days"
+    assert extended[0].expected_value == "30 days"
+    assert "longer" in extended[0].explanation
+    assert extended[0].details["discrepancy_days"] == 60
+    assert extended[0].details["is_accelerated"] is False
+
+
+def test_historical_credit_window_preserves_immutability_and_validates_tolerance() -> (
+    None
+):
+    from datetime import date
+
+    import pytest
+
+    consistent = _credit_window_history(30, 30, 30)
+    invoice = InvoiceExtraction(
+        document_type="invoice",
+        currency="USD",
+        invoice_date=date(2026, 11, 1),
+        due_date=date(2026, 12, 2),
+    )
+    invoice_snapshot = invoice.model_copy(deep=True)
+    history_snapshot = [item.model_copy(deep=True) for item in consistent]
+
+    # Within default 3-day tolerance, but flagged under strict tolerance_days=0
+    assert check_historical_credit_window(invoice, consistent) == []
+    strict = check_historical_credit_window(invoice, consistent, tolerance_days=0)
+    assert len(strict) == 1
+    assert strict[0].details["tolerance_days"] == 0
+    assert strict[0].details["discrepancy_days"] == 1
+    assert invoice == invoice_snapshot
+    assert consistent == history_snapshot
+
+    with pytest.raises(ValueError, match="non-negative"):
+        check_historical_credit_window(invoice, consistent, tolerance_days=-1)
+
+
+def test_verification_service_routes_historical_credit_window_mismatch_to_review(
+    tmp_path,
+) -> None:
+    from datetime import date, timedelta
+    from decimal import Decimal
+
+    from veridoc.persistence.sqlite import SQLiteInvoiceRepository
+    from veridoc.processing.verdict import derive_verdict
+    from veridoc.verification.service import VerificationService
+
+    repository = SQLiteInvoiceRepository(tmp_path / "reference.db")
+    repository.initialize()
+    for index in range(1, 4):
+        issue = date(2026, 9, index * 5)
+        repository.add_invoice(
+            HistoricalInvoice(
+                vendor_key="fictional-supplies",
+                invoice_number=f"INV-CW{index}",
+                invoice_date=issue,
+                due_date=issue + timedelta(days=30),
+                currency="USD",
+                total=Decimal("100.00"),
+            )
+        )
+
+    service = VerificationService(repository=repository)
+    invoice = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Fictional Supplies",
+        invoice_number="INV-CW99",
+        invoice_date=date(2026, 11, 20),
+        due_date=date(2026, 11, 25),
+        currency="USD",
+        total=Decimal("100.00"),
+    )
+    result = service.verify(invoice, reference_date=date(2026, 11, 22))
+    assert any(
+        finding.finding_type == "historical_credit_window_mismatch"
+        and finding.severity == "high"
+        and finding.details.get("is_accelerated") is True
         for finding in result.findings
     )
     assert derive_verdict(result).status == "review_required"
