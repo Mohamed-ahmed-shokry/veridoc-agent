@@ -60,6 +60,7 @@ boundaries only and require separate approval before implementation.
 | 52 | Historical effective discount rate consistency verification (ADR 0058) | Complete |
 | 53 | Historical purchase-order presence consistency verification (ADR 0059) | Complete |
 | 54 | Historical credit window consistency verification (ADR 0060) | Complete |
+| 55 | Purchase-order line-item total-price ceiling verification (ADR 0061) & `orjson` CVE remediation | Complete |
 
 ## Phase 7: release engineering
 
@@ -3482,7 +3483,7 @@ Phase 55 implements deterministic PO line-item total-price ceiling verification:
 
 ## Approval rule
 
-Phases 0 through 13 and Phases 15 through 54 are complete. Phase 14 is
+Phases 0 through 13 and Phases 15 through 55 are complete. Phase 14 is
 planned but environment-blocked.
 Before any later phase, inspect the repository, run the existing suite,
 present the implementation and commit plan, identify documentation changes,
