@@ -882,3 +882,88 @@ def test_verification_service_routes_derived_po_unit_price_mismatch_to_review(
     assert len(price_findings) == 1
     assert price_findings[0].details.get("derived_unit_price") is True
     assert derive_verdict(result).status == "review_required"
+
+
+def test_purchase_order_check_enforces_single_invoice_line_item_total_ceiling() -> None:
+    """Lump-sum/service PO line items flag when total_price exceeds the PO ceiling."""
+
+    class _ServicePORepo:
+        def get_purchase_order(
+            self, vendor_key: str, purchase_order_number: str
+        ) -> PurchaseOrder | None:
+            return PurchaseOrder(
+                vendor_key=vendor_key,
+                purchase_order_number=purchase_order_number,
+                currency="USD",
+                total="10000.00",
+                line_items=[
+                    ReferenceLineItem(
+                        product_identifier="AUDIT",
+                        description="Annual security audit",
+                        total_price="5000.00",
+                    ),
+                    ReferenceLineItem(
+                        product_identifier="NO-CAP",
+                        description="Open retainer",
+                        total_price=None,
+                    ),
+                ],
+            )
+
+    repo = _ServicePORepo()
+
+    partial_invoice = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Fictional Supplies",
+        purchase_order_number="PO-SVC-1",
+        currency="USD",
+        total="5000.00",
+        line_items=[
+            InvoiceLineItem(product_identifier="AUDIT", total_price="5000.00"),
+            InvoiceLineItem(product_identifier="NO-CAP", total_price="999.00"),
+        ],
+    )
+    assert check_purchase_order(partial_invoice, repo) == []
+
+    missing_total_invoice = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Fictional Supplies",
+        purchase_order_number="PO-SVC-1",
+        currency="USD",
+        line_items=[InvoiceLineItem(product_identifier="AUDIT", total_price=None)],
+    )
+    assert check_purchase_order(missing_total_invoice, repo) == []
+
+    wrong_currency_invoice = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Fictional Supplies",
+        purchase_order_number="PO-SVC-1",
+        currency="EUR",
+        total="6200.00",
+        line_items=[
+            InvoiceLineItem(product_identifier="AUDIT", total_price="6200.00"),
+        ],
+    )
+    currency_findings = check_purchase_order(wrong_currency_invoice, repo)
+    assert [finding.details["field"] for finding in currency_findings] == ["currency"]
+
+    overbilled_invoice = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Fictional Supplies",
+        purchase_order_number="PO-SVC-1",
+        currency="USD",
+        total="6200.00",
+        line_items=[
+            InvoiceLineItem(product_identifier="AUDIT", total_price="6200.00"),
+        ],
+    )
+    findings = check_purchase_order(overbilled_invoice, repo)
+    assert len(findings) == 1
+    assert findings[0].finding_type == "purchase_order_mismatch"
+    assert findings[0].severity == "high"
+    assert findings[0].observed_value == "6200.00"
+    assert findings[0].expected_value == "5000.00"
+    assert findings[0].details == {
+        "field": "line_item_total_price",
+        "line_item_index": 0,
+    }
