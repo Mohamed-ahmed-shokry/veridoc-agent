@@ -1129,3 +1129,114 @@ def test_purchase_order_ceiling_skips_partial_total_metadata_and_deduplicates_qt
         "purchase_order_billed_line_item_quantity",
     ]
     assert check_purchase_order_ceiling(invoice, repo, []) == []
+
+
+def test_verification_service_routes_po_line_item_total_overbilling_to_review(
+    tmp_path,
+) -> None:
+    """SQLite VerificationService routes single and split line-item total overbilling."""
+    from datetime import date
+    from decimal import Decimal
+
+    from veridoc.persistence.sqlite import SQLiteInvoiceRepository
+    from veridoc.processing.verdict import derive_verdict
+    from veridoc.verification.service import VerificationService
+
+    repository = SQLiteInvoiceRepository(tmp_path / "reference.db")
+    repository.initialize()
+    repository.add_purchase_order(
+        PurchaseOrder(
+            vendor_key="fictional-supplies",
+            purchase_order_number="PO-SVC-9",
+            currency="USD",
+            total=Decimal("10000.00"),
+            line_items=[
+                ReferenceLineItem(
+                    product_identifier="AUDIT",
+                    total_price=Decimal("5000.00"),
+                ),
+                ReferenceLineItem(
+                    product_identifier="PENTEST",
+                    total_price=Decimal("5000.00"),
+                ),
+            ],
+        )
+    )
+    repository.add_invoice(
+        HistoricalInvoice(
+            vendor_key="fictional-supplies",
+            invoice_number="INV-SVC-1",
+            purchase_order_number="PO-SVC-9",
+            invoice_date=date(2026, 7, 1),
+            currency="USD",
+            total=Decimal("3000.00"),
+            line_items=[
+                ReferenceLineItem(
+                    product_identifier="AUDIT",
+                    total_price=Decimal("3000.00"),
+                ),
+            ],
+        )
+    )
+
+    service = VerificationService(repository=repository)
+
+    split_invoice = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Fictional Supplies",
+        invoice_number="INV-SVC-2",
+        purchase_order_number="PO-SVC-9",
+        invoice_date=date(2026, 7, 3),
+        currency="USD",
+        subtotal=Decimal("2500.00"),
+        total=Decimal("2500.00"),
+        line_items=[
+            InvoiceLineItem(
+                product_identifier="AUDIT",
+                total_price=Decimal("2500.00"),
+            ),
+        ],
+    )
+    split_snapshot = split_invoice.model_dump()
+    split_result = service.verify(split_invoice, reference_date=date(2026, 7, 5))
+    assert split_invoice.model_dump() == split_snapshot
+    split_findings = [
+        finding
+        for finding in split_result.findings
+        if finding.finding_type == "purchase_order_mismatch"
+        and finding.details.get("field") == "purchase_order_billed_line_item_total"
+    ]
+    assert len(split_findings) == 1
+    assert split_findings[0].observed_value == "5500.00"
+    assert split_findings[0].expected_value == "5000.00"
+    assert derive_verdict(split_result).status == "review_required"
+
+    single_overbill = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Fictional Supplies",
+        invoice_number="INV-SVC-3",
+        purchase_order_number="PO-SVC-9",
+        invoice_date=date(2026, 7, 4),
+        currency="USD",
+        subtotal=Decimal("5500.00"),
+        total=Decimal("5500.00"),
+        line_items=[
+            InvoiceLineItem(
+                product_identifier="PENTEST",
+                total_price=Decimal("5500.00"),
+            ),
+        ],
+    )
+    single_snapshot = single_overbill.model_dump()
+    single_result = service.verify(single_overbill, reference_date=date(2026, 7, 5))
+    assert single_overbill.model_dump() == single_snapshot
+    single_findings = [
+        finding
+        for finding in single_result.findings
+        if finding.finding_type == "purchase_order_mismatch"
+        and finding.details.get("field") == "line_item_total_price"
+    ]
+    assert len(single_findings) == 1
+    assert single_findings[0].observed_value == "5500.00"
+    assert single_findings[0].expected_value == "5000.00"
+    assert derive_verdict(single_result).status == "review_required"
