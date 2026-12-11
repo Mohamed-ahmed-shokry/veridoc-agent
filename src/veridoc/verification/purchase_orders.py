@@ -79,7 +79,13 @@ def check_purchase_order(
                 details={"field": "total"},
             )
         )
-    findings.extend(_check_line_items(invoice, purchase_order.line_items))
+    findings.extend(
+        _check_line_items(
+            invoice,
+            purchase_order.line_items,
+            comparable_amounts=_comparable_amounts(invoice, purchase_order),
+        )
+    )
     return findings
 
 
@@ -298,7 +304,10 @@ def _effective_unit_price(
 
 
 def _check_line_items(
-    invoice: InvoiceExtraction, purchase_order_line_items: list[ReferenceLineItem]
+    invoice: InvoiceExtraction,
+    purchase_order_line_items: list[ReferenceLineItem],
+    *,
+    comparable_amounts: bool = True,
 ) -> list[VerificationFinding]:
     findings: list[VerificationFinding] = []
     remaining_purchase_order_line_items = list(purchase_order_line_items)
@@ -339,6 +348,7 @@ def _check_line_items(
         matching_purchase_order_line_item = remaining_purchase_order_line_items.pop(
             matching_index
         )
+        line_item_amount_flagged = False
         observed_quantity = invoice_line_item.quantity
         expected_quantity = matching_purchase_order_line_item.quantity
         if (
@@ -346,6 +356,7 @@ def _check_line_items(
             and expected_quantity is not None
             and observed_quantity > expected_quantity
         ):
+            line_item_amount_flagged = True
             findings.append(
                 VerificationFinding(
                     finding_type="purchase_order_mismatch",
@@ -373,6 +384,7 @@ def _check_line_items(
             and expected_price is not None
             and observed_price != expected_price
         ):
+            line_item_amount_flagged = True
             details: dict[str, str | int | float | bool | None] = {
                 "field": "line_item_unit_price",
                 "line_item_index": index,
@@ -391,6 +403,29 @@ def _check_line_items(
                     observed_value=str(observed_price),
                     expected_value=str(expected_price),
                     details=details,
+                )
+            )
+        if (
+            comparable_amounts
+            and not line_item_amount_flagged
+            and invoice_line_item.total_price is not None
+            and matching_purchase_order_line_item.total_price is not None
+            and invoice_line_item.total_price
+            > matching_purchase_order_line_item.total_price
+        ):
+            findings.append(
+                VerificationFinding(
+                    finding_type="purchase_order_mismatch",
+                    severity="high",
+                    explanation="The invoice line-item total price exceeds the purchase order.",
+                    comparison_source="purchase_order",
+                    deterministic_rule="invoice.line_item.total_price must not exceed purchase_order.line_item.total_price",
+                    observed_value=str(invoice_line_item.total_price),
+                    expected_value=str(matching_purchase_order_line_item.total_price),
+                    details={
+                        "field": "line_item_total_price",
+                        "line_item_index": index,
+                    },
                 )
             )
     return findings
