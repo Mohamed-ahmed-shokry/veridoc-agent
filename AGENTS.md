@@ -15,7 +15,7 @@ them, and otherwise follow YAGNI.
 
 ## Current phase and implementation
 
-Phase 0 through Phase 13 and Phase 15 through Phase 54 are complete. Phase 14 is
+Phase 0 through Phase 13 and Phase 15 through Phase 55 are complete. Phase 14 is
 planned but blocked on a Tesseract-equipped operator environment. The runtime
 implementation remains deliberately small:
 
@@ -366,12 +366,14 @@ implementation remains deliberately small:
   and SQLite `VerificationService` verdict routing.
 - `tests/test_verification_purchase_orders.py` covers single-invoice PO ceilings,
   cumulative PO total ceilings, Phase 49 cumulative PO line-item quantity
-  ceilings (ADR 0055), Phase 50 normalized PO number matching (ADR 0056), and
-  Phase 51 derived unit-price PO reconciliation (ADR 0057): split line-item
-  over-billing under the PO total, repeated PO key aggregation, omitted PO
-  quantity exclusion, currency/PO filtering, OCR/formatting PO variant
-  resolution and ceiling aggregation, derived invoice/PO unit-price mismatch
-  detection, input immutability, and SQLite `VerificationService` verdict routing.
+  ceilings (ADR 0055), Phase 50 normalized PO number matching (ADR 0056),
+  Phase 51 derived unit-price PO reconciliation (ADR 0057), and Phase 55
+  single-invoice and cumulative PO line-item total-price ceilings (ADR 0061):
+  split line-item over-billing under the PO total, repeated PO key aggregation,
+  omitted PO quantity/total exclusion, currency/PO filtering, OCR/formatting PO
+  variant resolution and ceiling aggregation, derived invoice/PO unit-price
+  mismatch detection, lump-sum/milestone line-item total ceilings, input
+  immutability, and SQLite `VerificationService` verdict routing.
 
 Phase 6 completes product behavior, integration coverage, documentation,
 fixture guidance, and local operational correlation. Phase 7 adds reproducible

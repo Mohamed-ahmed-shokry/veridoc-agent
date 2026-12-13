@@ -77,3 +77,4 @@ Accepted decisions:
 - [0058: Historical effective discount rate consistency verification](0058-historical-discount-rate-consistency-verification.md)
 - [0059: Historical purchase-order presence consistency verification](0059-historical-po-presence-consistency.md)
 - [0060: Historical credit window consistency verification](0060-historical-credit-window-consistency.md)
+- [0061: Purchase-order line-item total-price ceiling verification](0061-po-line-item-total-price-ceiling.md)

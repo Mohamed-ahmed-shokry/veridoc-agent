@@ -882,3 +882,361 @@ def test_verification_service_routes_derived_po_unit_price_mismatch_to_review(
     assert len(price_findings) == 1
     assert price_findings[0].details.get("derived_unit_price") is True
     assert derive_verdict(result).status == "review_required"
+
+
+def test_purchase_order_check_enforces_single_invoice_line_item_total_ceiling() -> None:
+    """Lump-sum/service PO line items flag when total_price exceeds the PO ceiling."""
+
+    class _ServicePORepo:
+        def get_purchase_order(
+            self, vendor_key: str, purchase_order_number: str
+        ) -> PurchaseOrder | None:
+            return PurchaseOrder(
+                vendor_key=vendor_key,
+                purchase_order_number=purchase_order_number,
+                currency="USD",
+                total="10000.00",
+                line_items=[
+                    ReferenceLineItem(
+                        product_identifier="AUDIT",
+                        description="Annual security audit",
+                        total_price="5000.00",
+                    ),
+                    ReferenceLineItem(
+                        product_identifier="NO-CAP",
+                        description="Open retainer",
+                        total_price=None,
+                    ),
+                ],
+            )
+
+    repo = _ServicePORepo()
+
+    partial_invoice = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Fictional Supplies",
+        purchase_order_number="PO-SVC-1",
+        currency="USD",
+        total="5000.00",
+        line_items=[
+            InvoiceLineItem(product_identifier="AUDIT", total_price="5000.00"),
+            InvoiceLineItem(product_identifier="NO-CAP", total_price="999.00"),
+        ],
+    )
+    assert check_purchase_order(partial_invoice, repo) == []
+
+    missing_total_invoice = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Fictional Supplies",
+        purchase_order_number="PO-SVC-1",
+        currency="USD",
+        line_items=[InvoiceLineItem(product_identifier="AUDIT", total_price=None)],
+    )
+    assert check_purchase_order(missing_total_invoice, repo) == []
+
+    wrong_currency_invoice = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Fictional Supplies",
+        purchase_order_number="PO-SVC-1",
+        currency="EUR",
+        total="6200.00",
+        line_items=[
+            InvoiceLineItem(product_identifier="AUDIT", total_price="6200.00"),
+        ],
+    )
+    currency_findings = check_purchase_order(wrong_currency_invoice, repo)
+    assert [finding.details["field"] for finding in currency_findings] == ["currency"]
+
+    overbilled_invoice = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Fictional Supplies",
+        purchase_order_number="PO-SVC-1",
+        currency="USD",
+        total="6200.00",
+        line_items=[
+            InvoiceLineItem(product_identifier="AUDIT", total_price="6200.00"),
+        ],
+    )
+    findings = check_purchase_order(overbilled_invoice, repo)
+    assert len(findings) == 1
+    assert findings[0].finding_type == "purchase_order_mismatch"
+    assert findings[0].severity == "high"
+    assert findings[0].observed_value == "6200.00"
+    assert findings[0].expected_value == "5000.00"
+    assert findings[0].details == {
+        "field": "line_item_total_price",
+        "line_item_index": 0,
+    }
+
+
+def test_purchase_order_ceiling_flags_cumulative_line_item_total_overbilling() -> None:
+    """Split milestone invoices exceeding a PO line-item total_price cap are flagged."""
+
+    class _MilestonePORepo:
+        def get_purchase_order(
+            self, vendor_key: str, purchase_order_number: str
+        ) -> PurchaseOrder | None:
+            return PurchaseOrder(
+                vendor_key=vendor_key,
+                purchase_order_number="PO-900",
+                currency="USD",
+                total="10000.00",
+                line_items=[
+                    ReferenceLineItem(
+                        product_identifier="AUDIT",
+                        total_price="5000.00",
+                    ),
+                    ReferenceLineItem(
+                        product_identifier="PENTEST",
+                        total_price="5000.00",
+                    ),
+                ],
+            )
+
+    repo = _MilestonePORepo()
+    history = [
+        HistoricalInvoice(
+            vendor_key="fictional-supplies",
+            invoice_number="INV-901",
+            purchase_order_number="PO-900",
+            currency="USD",
+            total="3000.00",
+            line_items=[
+                ReferenceLineItem(product_identifier="AUDIT", total_price="3000.00"),
+            ],
+        )
+    ]
+
+    exact_boundary = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Fictional Supplies",
+        purchase_order_number="PO-900",
+        currency="USD",
+        total="2000.00",
+        line_items=[
+            InvoiceLineItem(product_identifier="AUDIT", total_price="2000.00"),
+        ],
+    )
+    assert check_purchase_order_ceiling(exact_boundary, repo, history) == []
+
+    overbilled_variant = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Fictional Supplies",
+        purchase_order_number="po - 900",
+        currency="USD",
+        total="2500.00",
+        line_items=[
+            InvoiceLineItem(product_identifier="AUDIT", total_price="2500.00"),
+        ],
+    )
+    findings = check_purchase_order_ceiling(overbilled_variant, repo, history)
+    assert len(findings) == 1
+    assert findings[0].finding_type == "purchase_order_mismatch"
+    assert findings[0].severity == "high"
+    assert findings[0].observed_value == "5500.00"
+    assert findings[0].expected_value == "5000.00"
+    assert findings[0].details == {
+        "field": "purchase_order_billed_line_item_total",
+        "line_item_key": "product:audit",
+        "prior_invoice_count": 1,
+    }
+
+
+def test_purchase_order_ceiling_skips_partial_total_metadata_and_deduplicates_qty() -> (
+    None
+):
+    """Unrelated POs, None total_price, no priors, and qty-flagged keys do not duplicate."""
+
+    class _MixedPORepo:
+        def get_purchase_order(
+            self, vendor_key: str, purchase_order_number: str
+        ) -> PurchaseOrder | None:
+            return PurchaseOrder(
+                vendor_key=vendor_key,
+                purchase_order_number=purchase_order_number,
+                currency="USD",
+                line_items=[
+                    ReferenceLineItem(description="   ", total_price="100.00"),
+                    ReferenceLineItem(
+                        product_identifier="PARTIAL", total_price="500.00"
+                    ),
+                    ReferenceLineItem(product_identifier="PARTIAL", total_price=None),
+                    ReferenceLineItem(
+                        product_identifier="STRICT", total_price="500.00"
+                    ),
+                    ReferenceLineItem(
+                        product_identifier="QTY-AND-TOT",
+                        quantity="10",
+                        total_price="500.00",
+                    ),
+                ],
+            )
+
+    repo = _MixedPORepo()
+    invoice = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Fictional Supplies",
+        purchase_order_number="PO-910",
+        currency="USD",
+        line_items=[
+            InvoiceLineItem(product_identifier="PARTIAL", total_price="400.00"),
+            InvoiceLineItem(product_identifier="STRICT", total_price="400.00"),
+            InvoiceLineItem(product_identifier="STRICT", total_price=None),
+            InvoiceLineItem(
+                product_identifier="QTY-AND-TOT",
+                quantity="6",
+                total_price="300.00",
+            ),
+        ],
+    )
+    history = [
+        HistoricalInvoice(
+            vendor_key="fictional-supplies",
+            invoice_number="INV-911",
+            purchase_order_number="PO-OTHER",
+            currency="USD",
+            line_items=[
+                ReferenceLineItem(product_identifier="STRICT", total_price="400.00"),
+            ],
+        ),
+        HistoricalInvoice(
+            vendor_key="fictional-supplies",
+            invoice_number="INV-912",
+            purchase_order_number="PO-910",
+            currency="EUR",
+            line_items=[
+                ReferenceLineItem(product_identifier="STRICT", total_price="400.00"),
+            ],
+        ),
+        HistoricalInvoice(
+            vendor_key="fictional-supplies",
+            invoice_number="INV-913",
+            purchase_order_number="PO-910",
+            currency="USD",
+            line_items=[
+                ReferenceLineItem(product_identifier="PARTIAL", total_price="400.00"),
+                ReferenceLineItem(
+                    product_identifier="QTY-AND-TOT",
+                    quantity="8",
+                    total_price="400.00",
+                ),
+            ],
+        ),
+    ]
+
+    findings = check_purchase_order_ceiling(invoice, repo, history)
+    assert [finding.details["field"] for finding in findings] == [
+        "purchase_order_billed_line_item_quantity",
+    ]
+    assert check_purchase_order_ceiling(invoice, repo, []) == []
+
+
+def test_verification_service_routes_po_line_item_total_overbilling_to_review(
+    tmp_path,
+) -> None:
+    """SQLite VerificationService routes single and split line-item total overbilling."""
+    from datetime import date
+    from decimal import Decimal
+
+    from veridoc.persistence.sqlite import SQLiteInvoiceRepository
+    from veridoc.processing.verdict import derive_verdict
+    from veridoc.verification.service import VerificationService
+
+    repository = SQLiteInvoiceRepository(tmp_path / "reference.db")
+    repository.initialize()
+    repository.add_purchase_order(
+        PurchaseOrder(
+            vendor_key="fictional-supplies",
+            purchase_order_number="PO-SVC-9",
+            currency="USD",
+            total=Decimal("10000.00"),
+            line_items=[
+                ReferenceLineItem(
+                    product_identifier="AUDIT",
+                    total_price=Decimal("5000.00"),
+                ),
+                ReferenceLineItem(
+                    product_identifier="PENTEST",
+                    total_price=Decimal("5000.00"),
+                ),
+            ],
+        )
+    )
+    repository.add_invoice(
+        HistoricalInvoice(
+            vendor_key="fictional-supplies",
+            invoice_number="INV-SVC-1",
+            purchase_order_number="PO-SVC-9",
+            invoice_date=date(2026, 7, 1),
+            currency="USD",
+            total=Decimal("3000.00"),
+            line_items=[
+                ReferenceLineItem(
+                    product_identifier="AUDIT",
+                    total_price=Decimal("3000.00"),
+                ),
+            ],
+        )
+    )
+
+    service = VerificationService(repository=repository)
+
+    split_invoice = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Fictional Supplies",
+        invoice_number="INV-SVC-2",
+        purchase_order_number="PO-SVC-9",
+        invoice_date=date(2026, 7, 3),
+        currency="USD",
+        subtotal=Decimal("2500.00"),
+        total=Decimal("2500.00"),
+        line_items=[
+            InvoiceLineItem(
+                product_identifier="AUDIT",
+                total_price=Decimal("2500.00"),
+            ),
+        ],
+    )
+    split_snapshot = split_invoice.model_dump()
+    split_result = service.verify(split_invoice, reference_date=date(2026, 7, 5))
+    assert split_invoice.model_dump() == split_snapshot
+    split_findings = [
+        finding
+        for finding in split_result.findings
+        if finding.finding_type == "purchase_order_mismatch"
+        and finding.details.get("field") == "purchase_order_billed_line_item_total"
+    ]
+    assert len(split_findings) == 1
+    assert split_findings[0].observed_value == "5500.00"
+    assert split_findings[0].expected_value == "5000.00"
+    assert derive_verdict(split_result).status == "review_required"
+
+    single_overbill = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Fictional Supplies",
+        invoice_number="INV-SVC-3",
+        purchase_order_number="PO-SVC-9",
+        invoice_date=date(2026, 7, 4),
+        currency="USD",
+        subtotal=Decimal("5500.00"),
+        total=Decimal("5500.00"),
+        line_items=[
+            InvoiceLineItem(
+                product_identifier="PENTEST",
+                total_price=Decimal("5500.00"),
+            ),
+        ],
+    )
+    single_snapshot = single_overbill.model_dump()
+    single_result = service.verify(single_overbill, reference_date=date(2026, 7, 5))
+    assert single_overbill.model_dump() == single_snapshot
+    single_findings = [
+        finding
+        for finding in single_result.findings
+        if finding.finding_type == "purchase_order_mismatch"
+        and finding.details.get("field") == "line_item_total_price"
+    ]
+    assert len(single_findings) == 1
+    assert single_findings[0].observed_value == "5500.00"
+    assert single_findings[0].expected_value == "5000.00"
+    assert derive_verdict(single_result).status == "review_required"
