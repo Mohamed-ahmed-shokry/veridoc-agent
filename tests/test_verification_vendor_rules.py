@@ -425,3 +425,43 @@ def test_check_shared_vendor_bank_account_flags_unresolved_ambiguity_and_redirec
     ]
     assert redir_shared[0].details["colliding_vendor_ids"] == "vnd_002"
     assert redir_shared[0].details["matched_vendor_count"] == 1
+
+
+def test_verification_service_routes_shared_vendor_bank_account_to_review(
+    tmp_path: Path,
+) -> None:
+    from veridoc.processing.verdict import derive_verdict
+
+    repo = _setup_repository(tmp_path)
+    repo.add_vendor(
+        VendorEntity(
+            vendor_id="vnd_003",
+            legal_name="Shell Advisory Ltd",
+            canonical_key=derive_canonical_vendor_key("Shell Advisory Ltd"),
+            status="active",
+            bank_accounts=[
+                VendorBankAccount(
+                    account_number="12345678",
+                    iban="GB74BARC20000012345678",
+                )
+            ],
+            tax_ids=[VendorTaxId(tax_id="GB333444555", tax_type="VAT")],
+        )
+    )
+    service = VerificationService(repo)
+    invoice = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Acme Corporation Ltd",
+        vendor_tax_id="GB123456789",
+        vendor_bank_account="GB74BARC20000012345678",
+    )
+    snapshot = invoice.model_copy(deep=True)
+    result = service.verify(invoice)
+    assert invoice == snapshot
+    shared = [
+        f for f in result.findings if f.finding_type == "shared_vendor_bank_account"
+    ]
+    assert len(shared) == 1
+    assert shared[0].severity == "high"
+    assert shared[0].details["colliding_vendor_ids"] == "vnd_003"
+    assert derive_verdict(result).status == "review_required"
