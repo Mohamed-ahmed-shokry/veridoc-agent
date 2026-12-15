@@ -3481,6 +3481,77 @@ Phase 55 implements deterministic PO line-item total-price ceiling verification:
 14. Record Phase 55 progress and Decision Log in `docs/PROGRESS.md`.
 15. Push micro-commits, open Draft PR, and verify remote CI is 100% green.
 
+## Phase 56: cross-vendor shared bank account collision detection
+
+Phase 56 adds deterministic detection of remit-to bank accounts or IBANs registered to multiple distinct vendors in the vendor master registry (or belonging to a different registered vendor than the resolved supplier), closing the shell-vendor collusion and cross-vendor payment-redirection blind spot (ADR 0062).
+
+### Objective
+
+Veridoc checks whether an invoice's remit-to bank account matches the resolved vendor's own approved accounts (`check_vendor_bank_account`, Phase 12) and validates IBAN Mod-97 checksums (ADR 0041) and cross-field tax/bank country consistency (ADR 0047). However, if two distinct vendors in the vendor master registry share the same bank account or IBAN (a classic shell-vendor / employee-vendor collusion indicator):
+- An invoice resolved by exact Tax ID (`exact_tax`) passes `check_vendor_bank_account` silently because the account appears on the resolved vendor's own record.
+- An invoice without a Tax ID hits `ambiguous_bank_account` during resolution and emits only a generic `medium`-severity `unregistered_vendor` finding, masking the `high`-severity cross-vendor bank-account collision.
+- An invoice resolved to Vendor A that carries Vendor B's registered bank account flags `vendor_bank_account_mismatch` without identifying that the account belongs to another registered supplier.
+
+Phase 56 implements deterministic cross-vendor shared bank account collision detection:
+1. Add `"shared_vendor_bank_account"` to `FindingType` in `src/veridoc/verification/models.py`.
+2. Add pure helper `_unique_sorted_vendors(vendors)` and rule `check_shared_vendor_bank_account(resolution, invoice, vendor_repository)` in `src/veridoc/verification/vendor_rules.py`:
+   - Return `[]` when `vendor_repository is None`, `invoice.vendor_bank_account` is absent, or `normalize_bank_account(invoice.vendor_bank_account)` is empty.
+   - Query `vendor_repository.find_vendors_by_bank_account(clean_extracted)` and deduplicate/sort matching vendors by `vendor_id`.
+   - When `resolution` resolves to a vendor (`resolution.resolved_vendor_id`), collect colliding vendors with `vendor_id != resolution.resolved_vendor_id`; if none exist, return `[]`.
+   - When `resolution` is absent or unresolved, require `len(unique_vendors) >= 2` (so 0 or 1 vendor emits `[]`).
+   - Otherwise emit one `high`-severity `shared_vendor_bank_account` finding with `comparison_source="vendor_registry"`, `observed_value=invoice.vendor_bank_account`, `expected_value="bank account uniquely owned by one vendor"`, and structured `details` (`extracted_bank_account`, `normalized_bank_account`, `resolved_vendor_id`, `colliding_vendor_ids`, `colliding_vendor_count`, `matched_vendor_count`).
+3. Wire `check_shared_vendor_bank_account(resolution, invoice, vendor_repository)` into `check_vendor_registry()` so `VerificationService.verify()` routes shared/colliding vendor bank accounts deterministically to `review_required`.
+
+### Scope
+
+- Architecture Decision Record 0062 (`docs/decisions/0062-shared-vendor-bank-account-detection.md`).
+- New `FindingType` literal `"shared_vendor_bank_account"` in `src/veridoc/verification/models.py`.
+- Helper `_unique_sorted_vendors` and rule `check_shared_vendor_bank_account` integrated into `check_vendor_registry` in `src/veridoc/verification/vendor_rules.py`.
+- Model contract test in `tests/test_verification_models.py`, plus unit, formatting-variant, resolved-collision, unresolved-ambiguity, cross-vendor-redirection, immutability, and SQLite `VerificationService` integration tests in `tests/test_verification_vendor_rules.py`.
+- Documentation, roadmap status, progress record, and release evidence updates.
+
+### Acceptance criteria
+
+1. Absent `vendor_repository`, absent/blank `vendor_bank_account`, or bank accounts uniquely owned by the resolved vendor (or unregistered accounts) emit `[]`.
+2. When a resolved vendor's invoice carries a bank account or IBAN that is also registered to another vendor (including spacing/hyphen/case formatting variants), `check_shared_vendor_bank_account` emits one `high`-severity `shared_vendor_bank_account` finding naming the colliding vendor(s) with sorted `colliding_vendor_ids`.
+3. When an unresolved invoice carries a bank account or IBAN shared by 2 or more registered vendors (`ambiguous_bank_account`), `check_shared_vendor_bank_account` emits one `high`-severity `shared_vendor_bank_account` finding (and emits `[]` when matched by 0 or 1 vendor).
+4. When an invoice resolved to Vendor A carries a bank account registered only to Vendor B, both `vendor_bank_account_mismatch` and `shared_vendor_bank_account` surface the cross-vendor account redirection.
+5. Input `InvoiceExtraction` remains strictly immutable.
+6. `VerificationService.verify()` routes shared/colliding vendor bank accounts to `review_required`.
+7. All local CI-parity checks and remote CI workflow runs pass 100%.
+
+### Validation plan
+
+- Run `uv run pytest tests/test_verification_models.py tests/test_verification_vendor_rules.py tests/test_documentation.py`.
+- Run `uv lock --check`, `uv run pip-audit`, `uv run ruff check .`, `uv run ruff format --check .`, and `uv run mypy`.
+- Run `uv run pytest --cov=veridoc` (>= 90% branch coverage).
+- Run distribution checks (`uv build --clear`, `twine check`, `check_distribution.py`, `smoke_distribution.py`).
+- Push phase branch, open Draft PR, and verify remote GitHub Actions CI passes 100%.
+
+### Exclusions
+
+- Blocking shared bank accounts at vendor-master ingestion time via database `UNIQUE` constraints (some corporate groups legitimately onboard subsidiaries before review; flagging at invoice verification preserves existing administration APIs and lets reviewers adjudicate).
+- Modifying `resolve_vendor()` priority ordering.
+
+### Micro-task breakdown
+
+1. Add Phase 56 specification to `docs/roadmap.md`.
+2. Record ADR 0062 in `docs/decisions/0062-shared-vendor-bank-account-detection.md`.
+3. Register ADR 0062 in `docs/decisions/README.md`.
+4. Add `"shared_vendor_bank_account"` to `FindingType` in `src/veridoc/verification/models.py`.
+5. Add model contract test in `tests/test_verification_models.py`.
+6. Add `_unique_sorted_vendors` helper in `src/veridoc/verification/vendor_rules.py`.
+7. Implement `check_shared_vendor_bank_account` in `src/veridoc/verification/vendor_rules.py`.
+8. Integrate `check_shared_vendor_bank_account` into `check_vendor_registry` in `src/veridoc/verification/vendor_rules.py`.
+9. Add non-triggering and resolved-vendor shared bank account tests in `tests/test_verification_vendor_rules.py`.
+10. Add unresolved ambiguous-bank and cross-vendor redirection tests in `tests/test_verification_vendor_rules.py`.
+11. Add SQLite `VerificationService` + verdict + immutability integration test in `tests/test_verification_vendor_rules.py`.
+12. Update documentation (`docs/architecture.md`, `CHANGELOG.md`, `README.md`, `AGENTS.md`).
+13. Mark Phase 56 complete in `docs/roadmap.md` status table and approval rule.
+14. Record Phase 56 completion snapshot in `docs/release-evidence.md`.
+15. Record Phase 56 progress and Decision Log in `docs/PROGRESS.md`.
+16. Push micro-commits, open Draft PR, and verify remote CI is 100% green.
+
 ## Approval rule
 
 Phases 0 through 13 and Phases 15 through 55 are complete. Phase 14 is
