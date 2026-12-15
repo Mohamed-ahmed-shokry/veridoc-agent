@@ -12,6 +12,7 @@ from veridoc.vendors.models import (
 )
 from veridoc.verification.service import VerificationService
 from veridoc.verification.vendor_rules import (
+    check_shared_vendor_bank_account,
     check_vendor_name,
     check_vendor_registration,
     check_vendor_registry,
@@ -281,3 +282,81 @@ def test_verification_service_routes_vendor_name_mismatch_to_review(
     assert any(f.finding_type == "vendor_name_mismatch" for f in result.findings)
     verdict = derive_verdict(result)
     assert verdict.status == "review_required"
+
+
+def test_check_shared_vendor_bank_account_skips_absent_and_unique_accounts(
+    tmp_path: Path,
+) -> None:
+    repo = _setup_repository(tmp_path)
+    assert (
+        check_shared_vendor_bank_account(
+            None,
+            InvoiceExtraction(
+                document_type="invoice",
+                vendor_bank_account="GB74BARC20000012345678",
+            ),
+            None,
+        )
+        == []
+    )
+    for blank_account in (None, "   ", "---"):
+        invoice = InvoiceExtraction(
+            document_type="invoice",
+            vendor_tax_id="GB123456789",
+            vendor_bank_account=blank_account,
+        )
+        findings, _ = check_vendor_registry(invoice, repo)
+        assert [
+            f for f in findings if f.finding_type == "shared_vendor_bank_account"
+        ] == []
+
+    unique_invoice = InvoiceExtraction(
+        document_type="invoice",
+        vendor_tax_id="GB123456789",
+        vendor_bank_account="GB74 BARC 2000 0012 3456 78",
+    )
+    findings, _ = check_vendor_registry(unique_invoice, repo)
+    assert [f for f in findings if f.finding_type == "shared_vendor_bank_account"] == []
+
+
+def test_check_shared_vendor_bank_account_flags_resolved_vendor_collision(
+    tmp_path: Path,
+) -> None:
+    repo = _setup_repository(tmp_path)
+    repo.add_vendor(
+        VendorEntity(
+            vendor_id="vnd_003",
+            legal_name="Shell Advisory Ltd",
+            canonical_key=derive_canonical_vendor_key("Shell Advisory Ltd"),
+            status="active",
+            bank_accounts=[
+                VendorBankAccount(
+                    account_number="12345678",
+                    iban="GB74BARC20000012345678",
+                )
+            ],
+            tax_ids=[VendorTaxId(tax_id="GB333444555", tax_type="VAT")],
+        )
+    )
+    invoice = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Acme Corporation Ltd",
+        vendor_tax_id="GB123456789",
+        vendor_bank_account="gb74-barc-2000-0012-3456-78",
+    )
+    findings, resolution = check_vendor_registry(invoice, repo)
+    assert resolution is not None
+    assert resolution.resolved_vendor_id == "vnd_001"
+    shared = [f for f in findings if f.finding_type == "shared_vendor_bank_account"]
+    assert len(shared) == 1
+    assert shared[0].severity == "high"
+    assert shared[0].comparison_source == "vendor_registry"
+    assert "Shell Advisory Ltd (vnd_003)" in shared[0].explanation
+    assert shared[0].details == {
+        "extracted_bank_account": "gb74-barc-2000-0012-3456-78",
+        "normalized_bank_account": "GB74BARC20000012345678",
+        "resolved_vendor_id": "vnd_001",
+        "colliding_vendor_ids": "vnd_003",
+        "colliding_vendor_count": 1,
+        "matched_vendor_count": 2,
+    }
