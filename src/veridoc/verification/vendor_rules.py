@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from veridoc.extraction.models import InvoiceExtraction
 from veridoc.vendors.models import (
     VendorEntity,
@@ -110,6 +112,14 @@ def check_vendor_status(
             },
         )
     ]
+
+
+def _unique_sorted_vendors(vendors: Sequence[VendorEntity]) -> list[VendorEntity]:
+    """Return unique vendor entities sorted deterministically by vendor_id."""
+    by_id: dict[str, VendorEntity] = {}
+    for vendor in vendors:
+        by_id.setdefault(vendor.vendor_id, vendor)
+    return [by_id[vendor_id] for vendor_id in sorted(by_id)]
 
 
 def check_vendor_bank_account(
