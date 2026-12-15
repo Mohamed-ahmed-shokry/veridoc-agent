@@ -172,6 +172,83 @@ def check_vendor_bank_account(
     ]
 
 
+def check_shared_vendor_bank_account(
+    resolution: VendorResolutionResult | None,
+    invoice: InvoiceExtraction,
+    vendor_repository: VendorRepository | None,
+) -> list[VerificationFinding]:
+    """Flag remit-to bank accounts registered to another or multiple vendors."""
+    if vendor_repository is None or not invoice.vendor_bank_account:
+        return []
+
+    clean_extracted = normalize_bank_account(invoice.vendor_bank_account)
+    if not clean_extracted:
+        return []
+
+    unique_vendors = _unique_sorted_vendors(
+        vendor_repository.find_vendors_by_bank_account(clean_extracted)
+    )
+    resolved_vendor_id = (
+        resolution.resolved_vendor_id
+        if resolution is not None and resolution.resolved_vendor_id
+        else None
+    )
+    if resolved_vendor_id is not None:
+        colliding_vendors = [
+            candidate
+            for candidate in unique_vendors
+            if candidate.vendor_id != resolved_vendor_id
+        ]
+        if not colliding_vendors:
+            return []
+        colliding_labels = ", ".join(
+            f"{candidate.legal_name} ({candidate.vendor_id})"
+            for candidate in colliding_vendors
+        )
+        explanation = (
+            f"Remit-to bank account '{invoice.vendor_bank_account}' is also "
+            "registered to another vendor in the vendor master registry: "
+            f"{colliding_labels}."
+        )
+    else:
+        if len(unique_vendors) < 2:
+            return []
+        colliding_vendors = unique_vendors
+        colliding_labels = ", ".join(
+            f"{candidate.legal_name} ({candidate.vendor_id})"
+            for candidate in colliding_vendors
+        )
+        explanation = (
+            f"Remit-to bank account '{invoice.vendor_bank_account}' is "
+            "registered to multiple vendors in the vendor master registry: "
+            f"{colliding_labels}."
+        )
+
+    return [
+        VerificationFinding(
+            finding_type="shared_vendor_bank_account",
+            severity="high",
+            explanation=explanation,
+            comparison_source="vendor_registry",
+            deterministic_rule=(
+                "invoice remit-to bank account must not be shared across multiple vendors"
+            ),
+            observed_value=invoice.vendor_bank_account,
+            expected_value="bank account uniquely owned by one vendor",
+            details={
+                "extracted_bank_account": invoice.vendor_bank_account,
+                "normalized_bank_account": clean_extracted,
+                "resolved_vendor_id": resolved_vendor_id,
+                "colliding_vendor_ids": ",".join(
+                    candidate.vendor_id for candidate in colliding_vendors
+                ),
+                "colliding_vendor_count": len(colliding_vendors),
+                "matched_vendor_count": len(unique_vendors),
+            },
+        )
+    ]
+
+
 def check_vendor_tax_id(
     resolution: VendorResolutionResult | None,
     invoice: InvoiceExtraction,
