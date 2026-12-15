@@ -360,3 +360,68 @@ def test_check_shared_vendor_bank_account_flags_resolved_vendor_collision(
         "colliding_vendor_count": 1,
         "matched_vendor_count": 2,
     }
+
+
+def test_check_shared_vendor_bank_account_flags_unresolved_ambiguity_and_redirection(
+    tmp_path: Path,
+) -> None:
+    repo = _setup_repository(tmp_path)
+    repo.add_vendor(
+        VendorEntity(
+            vendor_id="vnd_003",
+            legal_name="Shell Advisory Ltd",
+            canonical_key=derive_canonical_vendor_key("Shell Advisory Ltd"),
+            status="active",
+            bank_accounts=[
+                VendorBankAccount(
+                    account_number="12345678",
+                    iban="GB74BARC20000012345678",
+                )
+            ],
+            tax_ids=[VendorTaxId(tax_id="GB333444555", tax_type="VAT")],
+        )
+    )
+
+    # Unresolved invoice with bank account shared by 2 vendors (ambiguous_bank_account)
+    ambiguous_invoice = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Unmatched Name Ltd",
+        vendor_bank_account="GB74BARC20000012345678",
+    )
+    findings, resolution = check_vendor_registry(ambiguous_invoice, repo)
+    assert resolution is not None
+    assert resolution.confidence == "unresolved"
+    shared = [f for f in findings if f.finding_type == "shared_vendor_bank_account"]
+    assert len(shared) == 1
+    assert shared[0].severity == "high"
+    assert shared[0].details["resolved_vendor_id"] is None
+    assert shared[0].details["colliding_vendor_ids"] == "vnd_001,vnd_003"
+    assert shared[0].details["colliding_vendor_count"] == 2
+    assert shared[0].details["matched_vendor_count"] == 2
+
+    # Unresolved invoice with bank account belonging to 0 vendors emits []
+    unregistered_bank = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Unknown Supplier",
+        vendor_bank_account="GB00NONE00000000000000",
+    )
+    assert check_shared_vendor_bank_account(None, unregistered_bank, repo) == []
+
+    # Cross-vendor redirection: Vendor A resolved via Tax ID, carrying Vendor B's IBAN
+    redirected_invoice = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Acme Corporation Ltd",
+        vendor_tax_id="GB123456789",
+        vendor_bank_account="GB82HSBC99999999",
+    )
+    redir_findings, redir_resolution = check_vendor_registry(redirected_invoice, repo)
+    assert redir_resolution is not None
+    assert redir_resolution.resolved_vendor_id == "vnd_001"
+    finding_types = {f.finding_type for f in redir_findings}
+    assert "vendor_bank_account_mismatch" in finding_types
+    assert "shared_vendor_bank_account" in finding_types
+    redir_shared = [
+        f for f in redir_findings if f.finding_type == "shared_vendor_bank_account"
+    ]
+    assert redir_shared[0].details["colliding_vendor_ids"] == "vnd_002"
+    assert redir_shared[0].details["matched_vendor_count"] == 1
