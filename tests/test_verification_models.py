@@ -661,3 +661,30 @@ def test_verification_finding_accepts_historical_credit_window_mismatch() -> Non
     assert finding.severity == "high"
     assert finding.historical_sample_size == 3
     assert finding.details["is_accelerated"] is True
+
+
+def test_verification_finding_accepts_shared_vendor_bank_account() -> None:
+    finding = VerificationFinding(
+        finding_type="shared_vendor_bank_account",
+        severity="high",
+        explanation=(
+            "Remit-to bank account 'DE89370400440532013000' is also registered to "
+            "another vendor in the vendor master registry: Shell Consulting Ltd (vnd_002)."
+        ),
+        comparison_source="vendor_registry",
+        deterministic_rule="invoice remit-to bank account must not be shared across multiple vendors",
+        observed_value="DE89370400440532013000",
+        expected_value="bank account uniquely owned by one vendor",
+        details={
+            "extracted_bank_account": "DE89370400440532013000",
+            "normalized_bank_account": "DE89370400440532013000",
+            "resolved_vendor_id": "vnd_001",
+            "colliding_vendor_ids": "vnd_002",
+            "colliding_vendor_count": 1,
+            "matched_vendor_count": 2,
+        },
+    )
+    assert finding.finding_type == "shared_vendor_bank_account"
+    assert finding.severity == "high"
+    assert finding.comparison_source == "vendor_registry"
+    assert finding.details["colliding_vendor_ids"] == "vnd_002"
