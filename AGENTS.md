@@ -15,7 +15,7 @@ them, and otherwise follow YAGNI.
 
 ## Current phase and implementation
 
-Phase 0 through Phase 13 and Phase 15 through Phase 55 are complete. Phase 14 is
+Phase 0 through Phase 13 and Phase 15 through Phase 56 are complete. Phase 14 is
 planned but blocked on a Tesseract-equipped operator environment. The runtime
 implementation remains deliberately small:
 
@@ -344,9 +344,12 @@ implementation remains deliberately small:
   exemption, ungrounded line items, whitespace `text_span` and page-zero rejection,
   input immutability, `VerificationService` integration, and verdict derivation.
 - `tests/test_verification_vendor_rules.py` covers Phase 12 vendor and bank account
-  reconciliation rules as well as Phase 45 deterministic vendor name consistency
-  verification (ADR 0051): legal name, registered alias, token-reordered fuzzy
-  matching, tax/bank-resolved name mismatch, absent/unresolved passthrough, and
+  reconciliation rules, Phase 45 deterministic vendor name consistency
+  verification (ADR 0051), and Phase 56 deterministic cross-vendor shared bank
+  account collision detection (ADR 0062): legal name, registered alias,
+  token-reordered fuzzy matching, tax/bank-resolved name mismatch, shared-IBAN
+  resolved and unresolved collisions, cross-vendor bank-account redirection,
+  absent/unresolved passthrough, input immutability, and SQLite
   `VerificationService` integration.
 - `tests/test_verification_field_history.py` covers historical payment-term
   consistency checks, Phase 46 deterministic historical currency consistency
