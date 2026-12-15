@@ -61,6 +61,7 @@ boundaries only and require separate approval before implementation.
 | 53 | Historical purchase-order presence consistency verification (ADR 0059) | Complete |
 | 54 | Historical credit window consistency verification (ADR 0060) | Complete |
 | 55 | Purchase-order line-item total-price ceiling verification (ADR 0061) & `orjson` CVE remediation | Complete |
+| 56 | Cross-vendor shared bank account collision detection (ADR 0062) | Complete |
 
 ## Phase 7: release engineering
 
@@ -3554,7 +3555,7 @@ Phase 56 implements deterministic cross-vendor shared bank account collision det
 
 ## Approval rule
 
-Phases 0 through 13 and Phases 15 through 55 are complete. Phase 14 is
+Phases 0 through 13 and Phases 15 through 56 are complete. Phase 14 is
 planned but environment-blocked.
 Before any later phase, inspect the repository, run the existing suite,
 present the implementation and commit plan, identify documentation changes,
