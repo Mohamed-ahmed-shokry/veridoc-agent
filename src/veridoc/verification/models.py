@@ -68,6 +68,7 @@ FindingType = Literal[
     "potential_duplicate_invoice",
     "historical_discount_rate_mismatch",
     "historical_credit_window_mismatch",
+    "shared_vendor_bank_account",
 ]
 
 
