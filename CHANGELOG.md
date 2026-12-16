@@ -8,6 +8,12 @@ semantic versions for tagged releases.
 
 ### Added
 
+- Phase 56 cross-vendor shared bank account collision detection (`shared_vendor_bank_account`, ADR 0062):
+  - Architecture Decision Record 0062 documenting deterministic detection of remit-to bank accounts or IBANs registered to multiple distinct vendors in the vendor master registry (or belonging to a different registered vendor than the resolved supplier).
+  - `shared_vendor_bank_account` added to the `FindingType` literal union in `veridoc.verification.models`.
+  - Implemented `_unique_sorted_vendors()` and `check_shared_vendor_bank_account()` in `veridoc.verification.vendor_rules` and integrated them into `check_vendor_registry()`. Emits one `high`-severity finding with `comparison_source="vendor_registry"` and structured collision metadata (`colliding_vendor_ids`, `colliding_vendor_count`, `matched_vendor_count`, `normalized_bank_account`) for both resolved-vendor collisions/redirections and unresolved ambiguous-bank collisions, while skipping absent/blank accounts and uniquely owned bank accounts.
+  - Added model contract, unit, formatting-variant, unresolved-ambiguity, cross-vendor redirection, immutability, and SQLite `VerificationService` integration tests in `tests/test_verification_models.py` and `tests/test_verification_vendor_rules.py`.
+
 - Phase 55 purchase-order line-item total-price ceiling verification (ADR 0061) and dependency security remediation:
   - Remediated 4 newly disclosed `orjson 3.12.0` CVEs (`PYSEC-2026-4403` through `PYSEC-2026-4406`) in `uv.lock` by upgrading `langgraph-sdk` (`0.4.10 -> 0.4.16`) and `langsmith` (`0.11.2 -> 0.16.12`), replacing `orjson` with `meteorjson 3.13.0` and restoring 0-vulnerability `pip-audit` CI.
   - Architecture Decision Record 0061 documenting one-sided `total_price` ceilings on matched purchase-order line items for both single invoices and cumulative split milestone invoices.
