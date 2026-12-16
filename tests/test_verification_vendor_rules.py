@@ -602,7 +602,7 @@ def test_check_shared_vendor_tax_id_flags_resolved_collision_and_spoofing(
     spoofed_invoice = InvoiceExtraction(
         document_type="invoice",
         vendor_name="Acme Corporation Ltd",
-        vendor_tax_id="US99-8877665",
+        vendor_tax_id="GB999999999",
     )
     mismatch_findings = check_vendor_tax_id(resolved_acme, spoofed_invoice, acme_entity)
     collision_findings = check_shared_vendor_tax_id(
