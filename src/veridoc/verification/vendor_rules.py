@@ -38,6 +38,7 @@ def check_vendor_registry(
         check_shared_vendor_bank_account(resolution, invoice, vendor_repository)
     )
     findings.extend(check_vendor_tax_id(resolution, invoice, vendor))
+    findings.extend(check_shared_vendor_tax_id(resolution, invoice, vendor_repository))
     findings.extend(check_vendor_name(resolution, invoice, vendor))
     return findings, resolution
 
