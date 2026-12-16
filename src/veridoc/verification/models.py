@@ -69,6 +69,7 @@ FindingType = Literal[
     "historical_discount_rate_mismatch",
     "historical_credit_window_mismatch",
     "shared_vendor_bank_account",
+    "shared_vendor_tax_id",
 ]
 
 
