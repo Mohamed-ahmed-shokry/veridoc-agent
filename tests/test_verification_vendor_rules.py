@@ -7,6 +7,7 @@ from veridoc.persistence.sqlite import SQLiteInvoiceRepository
 from veridoc.vendors.models import (
     VendorBankAccount,
     VendorEntity,
+    VendorResolutionResult,
     VendorTaxId,
     derive_canonical_vendor_key,
 )
@@ -17,6 +18,7 @@ from veridoc.verification.vendor_rules import (
     check_vendor_name,
     check_vendor_registration,
     check_vendor_registry,
+    check_vendor_tax_id,
 )
 
 
@@ -544,3 +546,70 @@ def test_check_shared_vendor_tax_id_flags_unresolved_ambiguity_with_formatting_v
         "colliding_vendor_count": 2,
         "matched_vendor_count": 2,
     }
+
+
+def test_check_shared_vendor_tax_id_flags_resolved_collision_and_spoofing(
+    tmp_path: Path,
+) -> None:
+    repo = _setup_repository(tmp_path)
+    repo.add_vendor(
+        VendorEntity(
+            vendor_id="vnd_003",
+            legal_name="Shell Advisory Ltd",
+            canonical_key=derive_canonical_vendor_key("Shell Advisory Ltd"),
+            status="active",
+            bank_accounts=[
+                VendorBankAccount(
+                    account_number="55556666",
+                    iban="GB29NWBK60161331926819",
+                )
+            ],
+            tax_ids=[VendorTaxId(tax_id="GB123456789", tax_type="VAT")],
+        )
+    )
+    resolved_acme = VendorResolutionResult(
+        resolved_vendor_id="vnd_001",
+        canonical_key="acme-corporation",
+        legal_name="Acme Corporation Ltd",
+        confidence="exact_bank",
+        score=1.0,
+        matched_attribute="bank_account:GB74BARC20000012345678",
+        status="active",
+    )
+
+    # Resolved to vnd_001, tax ID also registered to vnd_003
+    shared_invoice = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Acme Corporation Ltd",
+        vendor_tax_id="gb 123 4567 89",
+    )
+    shared = check_shared_vendor_tax_id(resolved_acme, shared_invoice, repo)
+    assert len(shared) == 1
+    assert shared[0].finding_type == "shared_vendor_tax_id"
+    assert shared[0].severity == "high"
+    assert "Shell Advisory Ltd (vnd_003)" in shared[0].explanation
+    assert shared[0].details == {
+        "extracted_tax_id": "gb 123 4567 89",
+        "normalized_tax_id": "GB123456789",
+        "resolved_vendor_id": "vnd_001",
+        "colliding_vendor_ids": "vnd_003",
+        "colliding_vendor_count": 1,
+        "matched_vendor_count": 2,
+    }
+
+    # Cross-vendor tax-ID spoofing: resolved to vnd_001, carrying vnd_002's tax ID
+    acme_entity = repo.get_vendor_by_id("vnd_001")
+    spoofed_invoice = InvoiceExtraction(
+        document_type="invoice",
+        vendor_name="Acme Corporation Ltd",
+        vendor_tax_id="US99-8877665",
+    )
+    mismatch_findings = check_vendor_tax_id(resolved_acme, spoofed_invoice, acme_entity)
+    collision_findings = check_shared_vendor_tax_id(
+        resolved_acme, spoofed_invoice, repo
+    )
+    assert [f.finding_type for f in mismatch_findings] == ["vendor_tax_id_mismatch"]
+    assert len(collision_findings) == 1
+    assert collision_findings[0].finding_type == "shared_vendor_tax_id"
+    assert collision_findings[0].details["colliding_vendor_ids"] == "vnd_002"
+    assert collision_findings[0].details["matched_vendor_count"] == 1
