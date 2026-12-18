@@ -688,3 +688,30 @@ def test_verification_finding_accepts_shared_vendor_bank_account() -> None:
     assert finding.severity == "high"
     assert finding.comparison_source == "vendor_registry"
     assert finding.details["colliding_vendor_ids"] == "vnd_002"
+
+
+def test_verification_finding_accepts_shared_vendor_tax_id() -> None:
+    finding = VerificationFinding(
+        finding_type="shared_vendor_tax_id",
+        severity="high",
+        explanation=(
+            "Declared tax ID 'GB123456789' is registered to multiple vendors in the "
+            "vendor master registry: Acme Corporation Ltd (vnd_001), Shell Advisory Ltd (vnd_003)."
+        ),
+        comparison_source="vendor_registry",
+        deterministic_rule="invoice tax ID must not be shared across multiple vendors",
+        observed_value="GB123456789",
+        expected_value="tax ID uniquely owned by one vendor",
+        details={
+            "extracted_tax_id": "GB123456789",
+            "normalized_tax_id": "GB123456789",
+            "resolved_vendor_id": None,
+            "colliding_vendor_ids": "vnd_001,vnd_003",
+            "colliding_vendor_count": 2,
+            "matched_vendor_count": 2,
+        },
+    )
+    assert finding.finding_type == "shared_vendor_tax_id"
+    assert finding.severity == "high"
+    assert finding.comparison_source == "vendor_registry"
+    assert finding.details["colliding_vendor_ids"] == "vnd_001,vnd_003"

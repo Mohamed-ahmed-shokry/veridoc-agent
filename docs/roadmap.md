@@ -62,6 +62,7 @@ boundaries only and require separate approval before implementation.
 | 54 | Historical credit window consistency verification (ADR 0060) | Complete |
 | 55 | Purchase-order line-item total-price ceiling verification (ADR 0061) & `orjson` CVE remediation | Complete |
 | 56 | Cross-vendor shared bank account collision detection (ADR 0062) | Complete |
+| 57 | Cross-vendor shared tax ID collision detection (ADR 0063) | Complete |
 
 ## Phase 7: release engineering
 
@@ -3553,9 +3554,79 @@ Phase 56 implements deterministic cross-vendor shared bank account collision det
 15. Record Phase 56 progress and Decision Log in `docs/PROGRESS.md`.
 16. Push micro-commits, open Draft PR, and verify remote CI is 100% green.
 
+## Phase 57: cross-vendor shared tax ID collision detection
+
+Phase 57 adds deterministic detection of tax or VAT identifiers registered to multiple distinct vendors in the vendor master registry (or belonging to a different registered vendor than the resolved supplier), closing the shell-vendor duplicate-onboarding and tax-ID spoofing blind spot (ADR 0063).
+
+### Objective
+
+Veridoc checks whether an invoice's declared tax ID matches the resolved vendor's own registered tax records (`check_vendor_tax_id`, Phase 12), validates per-country VAT formats (ADR 0042), and verifies cross-field tax/bank country consistency (ADR 0047). However, when two distinct suppliers in the vendor master registry share the same tax or VAT identifier (a classic shell-vendor collusion, duplicate vendor onboarding, or tax-ID hijacking indicator):
+- An invoice carrying a tax ID registered to 2 or more vendors hits `ambiguous_tax_id` during Priority 1 resolution in `resolve_vendor()` and returns `unresolved`, so `check_vendor_registration` emits only a `medium`-severity `unregistered_vendor` finding while masking the `high`-severity cross-vendor tax-ID collision and bypassing `check_vendor_tax_id`, `check_vendor_bank_account`, `check_vendor_status`, and `check_vendor_name`.
+- An invoice resolved to Vendor A that carries a tax ID also registered to Vendor B passes `check_vendor_tax_id` silently because the tax ID appears on Vendor A's own record.
+- An invoice resolved to Vendor A that carries a tax ID registered only to Vendor B flags `vendor_tax_id_mismatch` without identifying that the tax identifier belongs to another registered supplier.
+
+Phase 57 implements deterministic cross-vendor shared tax ID collision detection:
+1. Add `"shared_vendor_tax_id"` to `FindingType` in `src/veridoc/verification/models.py`.
+2. Add pure rule `check_shared_vendor_tax_id(resolution, invoice, vendor_repository)` in `src/veridoc/verification/vendor_rules.py`:
+   - Return `[]` when `vendor_repository is None`, `invoice.vendor_tax_id` is absent, or `normalize_tax_id(invoice.vendor_tax_id)` is empty.
+   - Query `vendor_repository.find_vendors_by_tax_id(clean_extracted)` and deduplicate/sort matching vendors by `vendor_id` via `_unique_sorted_vendors`.
+   - When `resolution` resolves to a vendor (`resolution.resolved_vendor_id`), collect colliding vendors with `vendor_id != resolution.resolved_vendor_id`; if none exist, return `[]`.
+   - When `resolution` is absent or unresolved, require `len(unique_vendors) >= 2` (so 0 or 1 vendor emits `[]`).
+   - Otherwise emit one `high`-severity `shared_vendor_tax_id` finding with `comparison_source="vendor_registry"`, `observed_value=invoice.vendor_tax_id`, `expected_value="tax ID uniquely owned by one vendor"`, and structured `details` (`extracted_tax_id`, `normalized_tax_id`, `resolved_vendor_id`, `colliding_vendor_ids`, `colliding_vendor_count`, `matched_vendor_count`).
+3. Wire `check_shared_vendor_tax_id(resolution, invoice, vendor_repository)` into `check_vendor_registry()` so `VerificationService.verify()` routes shared/colliding vendor tax IDs deterministically to `review_required`.
+
+### Scope
+
+- Architecture Decision Record 0063 (`docs/decisions/0063-shared-vendor-tax-id-detection.md`).
+- New `FindingType` literal `"shared_vendor_tax_id"` in `src/veridoc/verification/models.py`.
+- Rule `check_shared_vendor_tax_id` integrated into `check_vendor_registry` in `src/veridoc/verification/vendor_rules.py`.
+- Model contract test in `tests/test_verification_models.py`, plus unit, formatting-variant, unresolved-ambiguity, resolved-collision, cross-vendor-spoofing, immutability, and SQLite `VerificationService` integration tests in `tests/test_verification_vendor_rules.py`.
+- Documentation, roadmap status, progress record, and release evidence updates.
+
+### Acceptance criteria
+
+1. Absent `vendor_repository`, absent/blank `vendor_tax_id`, or tax IDs uniquely owned by the resolved vendor (or unregistered tax IDs) emit `[]`.
+2. When an unresolved invoice carries a tax ID shared by 2 or more registered vendors (`ambiguous_tax_id`, including spacing/hyphen/dot/case formatting variants), `check_shared_vendor_tax_id` emits one `high`-severity `shared_vendor_tax_id` finding naming the colliding vendors with sorted `colliding_vendor_ids` (and emits `[]` when matched by 0 or 1 vendor).
+3. When a resolved vendor's invoice carries a tax ID that is also registered to another vendor, `check_shared_vendor_tax_id` emits one `high`-severity `shared_vendor_tax_id` finding naming the colliding vendor(s).
+4. When a resolved Vendor A invoice carries a tax ID registered only to Vendor B, both `vendor_tax_id_mismatch` and `shared_vendor_tax_id` surface the cross-vendor tax-ID collision.
+5. Input `InvoiceExtraction` remains strictly immutable.
+6. `VerificationService.verify()` routes shared/colliding vendor tax IDs to `review_required`.
+7. All local CI-parity checks and remote CI workflow runs pass 100%.
+
+### Validation plan
+
+- Run `uv run pytest tests/test_verification_models.py tests/test_verification_vendor_rules.py tests/test_documentation.py`.
+- Run `uv lock --check`, `uv run pip-audit`, `uv run ruff check .`, `uv run ruff format --check .`, and `uv run mypy`.
+- Run `uv run pytest --cov=veridoc` (>= 90% branch coverage).
+- Run distribution checks (`uv build --clear`, `twine check`, `check_distribution.py`, `smoke_distribution.py`).
+- Push phase branch, open Draft PR, and verify remote GitHub Actions CI passes 100%.
+
+### Exclusions
+
+- Blocking shared tax IDs at vendor-master ingestion time via database `UNIQUE` constraints (some corporate groups or VAT groups legitimately share a single group VAT registration across subsidiaries; flagging at invoice verification preserves existing administration APIs and lets human reviewers adjudicate with full audit evidence).
+- Modifying `resolve_vendor()` priority ordering.
+
+### Micro-task breakdown
+
+1. Add Phase 57 specification to `docs/roadmap.md`.
+2. Record ADR 0063 in `docs/decisions/0063-shared-vendor-tax-id-detection.md`.
+3. Register ADR 0063 in `docs/decisions/README.md`.
+4. Add `"shared_vendor_tax_id"` to `FindingType` in `src/veridoc/verification/models.py`.
+5. Add model contract test in `tests/test_verification_models.py`.
+6. Implement `check_shared_vendor_tax_id` in `src/veridoc/verification/vendor_rules.py`.
+7. Integrate `check_shared_vendor_tax_id` into `check_vendor_registry` in `src/veridoc/verification/vendor_rules.py`.
+8. Add absent, unique, and unresolved shared tax ID unit tests in `tests/test_verification_vendor_rules.py`.
+9. Add resolved collision and cross-vendor tax-ID spoofing unit tests in `tests/test_verification_vendor_rules.py`.
+10. Add SQLite `VerificationService` + verdict + immutability integration test in `tests/test_verification_vendor_rules.py`.
+11. Update documentation (`docs/architecture.md`, `CHANGELOG.md`, `README.md`, `AGENTS.md`).
+12. Mark Phase 57 complete in `docs/roadmap.md` status table and approval rule.
+13. Record Phase 57 completion snapshot in `docs/release-evidence.md`.
+14. Record Phase 57 progress and Decision Log in `docs/PROGRESS.md`.
+15. Push micro-commits, open Draft PR, and verify remote CI is 100% green.
+
 ## Approval rule
 
-Phases 0 through 13 and Phases 15 through 56 are complete. Phase 14 is
+Phases 0 through 13 and Phases 15 through 57 are complete. Phase 14 is
 planned but environment-blocked.
 Before any later phase, inspect the repository, run the existing suite,
 present the implementation and commit plan, identify documentation changes,

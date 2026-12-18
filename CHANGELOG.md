@@ -8,6 +8,12 @@ semantic versions for tagged releases.
 
 ### Added
 
+- Phase 57 cross-vendor shared tax ID collision detection (`shared_vendor_tax_id`, ADR 0063):
+  - Architecture Decision Record 0063 documenting deterministic detection of declared tax or VAT identifiers registered to multiple distinct vendors in the vendor master registry (or belonging to a different registered vendor than the resolved supplier).
+  - `shared_vendor_tax_id` added to the `FindingType` literal union in `veridoc.verification.models`.
+  - Implemented `check_shared_vendor_tax_id()` in `veridoc.verification.vendor_rules` and integrated it into `check_vendor_registry()`. Emits one `high`-severity finding with `comparison_source="vendor_registry"` and structured collision metadata (`colliding_vendor_ids`, `colliding_vendor_count`, `matched_vendor_count`, `normalized_tax_id`) for both unresolved ambiguous-tax-ID collisions and resolved-vendor collisions/spoofing, while skipping absent/blank tax IDs and uniquely owned tax IDs.
+  - Added model contract, unit, formatting-variant, unresolved-ambiguity, resolved-collision, cross-vendor spoofing, immutability, and SQLite `VerificationService` integration tests in `tests/test_verification_models.py` and `tests/test_verification_vendor_rules.py`.
+
 - Phase 56 cross-vendor shared bank account collision detection (`shared_vendor_bank_account`, ADR 0062):
   - Architecture Decision Record 0062 documenting deterministic detection of remit-to bank accounts or IBANs registered to multiple distinct vendors in the vendor master registry (or belonging to a different registered vendor than the resolved supplier).
   - `shared_vendor_bank_account` added to the `FindingType` literal union in `veridoc.verification.models`.

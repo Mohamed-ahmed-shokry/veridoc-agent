@@ -278,9 +278,11 @@ historical purchase-order presence consistency verification
 historical credit window consistency verification
 ([ADR 0060](decisions/0060-historical-credit-window-consistency.md)),
 purchase-order line-item total-price ceiling verification
-([ADR 0061](decisions/0061-po-line-item-total-price-ceiling.md)), and
+([ADR 0061](decisions/0061-po-line-item-total-price-ceiling.md)),
 cross-vendor shared bank account collision detection
-([ADR 0062](decisions/0062-shared-vendor-bank-account-detection.md)).
+([ADR 0062](decisions/0062-shared-vendor-bank-account-detection.md)), and
+cross-vendor shared tax ID collision detection
+([ADR 0063](decisions/0063-shared-vendor-tax-id-detection.md)).
 Header completeness runs first and requires `invoice_number`, `invoice_date`,
 `currency`, and `total`, because every other rule is conditional on the fields
 it evaluates and a sparse extraction would otherwise clear vacuously. Line item
