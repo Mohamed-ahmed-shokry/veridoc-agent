@@ -8,6 +8,11 @@ semantic versions for tagged releases.
 
 ### Added
 
+- Phase 58 derived historical unit-price line-item statistics (ADR 0064):
+  - Architecture Decision Record 0064 documenting symmetric `total_price / quantity` unit-price derivation for historical line items inside `check_line_item_statistics()`.
+  - Added `_historical_unit_prices()` in `veridoc.verification.line_items` reusing `derive_unit_price()`, preserving explicit-only findings unchanged while emitting `derived_historical_unit_price=True` and `derived_historical_unit_price_count` in `details` when derived historical observations contribute.
+  - Added unit, mixed-history, invalid-row, explicit-only parity, immutability, and SQLite `VerificationService` integration tests in `tests/test_verification_line_items.py`.
+
 - Phase 57 cross-vendor shared tax ID collision detection (`shared_vendor_tax_id`, ADR 0063):
   - Architecture Decision Record 0063 documenting deterministic detection of declared tax or VAT identifiers registered to multiple distinct vendors in the vendor master registry (or belonging to a different registered vendor than the resolved supplier).
   - `shared_vendor_tax_id` added to the `FindingType` literal union in `veridoc.verification.models`.
