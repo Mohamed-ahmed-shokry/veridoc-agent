@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from decimal import Decimal
 from typing import Literal
 
@@ -14,7 +15,7 @@ from veridoc.verification.history import (
     _population_standard_deviation,
 )
 from veridoc.verification.models import VerificationFinding
-from veridoc.verification.references import HistoricalInvoice
+from veridoc.verification.references import HistoricalInvoice, ReferenceLineItem
 
 RARE_LINE_ITEM_MAX_FREQUENCY = Decimal("0.2")
 _WHITESPACE = re.compile(r"\s+")
@@ -114,19 +115,19 @@ def check_line_item_statistics(
                 effective_unit_price = derived
                 is_derived_price = True
 
+        historical_unit_prices, derived_historical_count = _historical_unit_prices(
+            historical_line_items
+        )
         findings.extend(
             _check_metric(
                 observed_value=effective_unit_price,
-                historical_values=[
-                    historical_line_item.unit_price
-                    for historical_line_item in historical_line_items
-                    if historical_line_item.unit_price is not None
-                ],
+                historical_values=historical_unit_prices,
                 finding_type="historical_line_item_price_outlier",
                 metric="line_item_unit_price",
                 key=key,
                 index=index,
                 is_derived_price=is_derived_price,
+                derived_historical_count=derived_historical_count,
             )
         )
         findings.extend(
@@ -146,6 +147,23 @@ def check_line_item_statistics(
     return findings
 
 
+def _historical_unit_prices(
+    historical_line_items: Sequence[ReferenceLineItem],
+) -> tuple[list[Decimal], int]:
+    """Collect explicit historical unit prices or derive total_price / quantity."""
+    prices: list[Decimal] = []
+    derived_count = 0
+    for item in historical_line_items:
+        if item.unit_price is not None:
+            prices.append(item.unit_price)
+            continue
+        derived = derive_unit_price(item.quantity, item.total_price)
+        if derived is not None:
+            prices.append(derived)
+            derived_count += 1
+    return prices, derived_count
+
+
 def _check_metric(
     *,
     observed_value: Decimal | None,
@@ -155,12 +173,16 @@ def _check_metric(
     key: str,
     index: int,
     is_derived_price: bool = False,
+    derived_historical_count: int = 0,
 ) -> list[VerificationFinding]:
     if observed_value is None:
         return []
     extra_details: dict[str, str | int | float | bool | None] = {}
     if is_derived_price:
         extra_details["derived_unit_price"] = True
+    if derived_historical_count > 0:
+        extra_details["derived_historical_unit_price"] = True
+        extra_details["derived_historical_unit_price_count"] = derived_historical_count
 
     if len(historical_values) < MINIMUM_HISTORY_SAMPLE_SIZE:
         return [
