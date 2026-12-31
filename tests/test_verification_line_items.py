@@ -475,7 +475,7 @@ def test_verification_service_routes_derived_historical_price_outlier_to_review(
                 line_items=[
                     ReferenceLineItem(
                         product_identifier="CONSULTING",
-                        quantity=Decimal("2"),
+                        quantity=Decimal(2),
                         total_price=Decimal("200.00"),
                     )
                 ],
