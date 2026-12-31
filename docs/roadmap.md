@@ -63,6 +63,7 @@ boundaries only and require separate approval before implementation.
 | 55 | Purchase-order line-item total-price ceiling verification (ADR 0061) & `orjson` CVE remediation | Complete |
 | 56 | Cross-vendor shared bank account collision detection (ADR 0062) | Complete |
 | 57 | Cross-vendor shared tax ID collision detection (ADR 0063) | Complete |
+| 58 | Derived historical unit-price line-item statistics (ADR 0064) | In progress |
 
 ## Phase 7: release engineering
 
@@ -3623,6 +3624,41 @@ Phase 57 implements deterministic cross-vendor shared tax ID collision detection
 13. Record Phase 57 completion snapshot in `docs/release-evidence.md`.
 14. Record Phase 57 progress and Decision Log in `docs/PROGRESS.md`.
 15. Push micro-commits, open Draft PR, and verify remote CI is 100% green.
+
+## Phase 58: derived historical unit-price line-item statistics
+
+Phase 58 closes the symmetric historical blind spot left by Phase 40 (ADR 0046) and Phase 51 (ADR 0057): `check_line_item_statistics` derives `unit_price = total_price / quantity` for the current invoice when `unit_price` is omitted, yet drops historical line items whose `unit_price` is omitted even when `quantity` and `total_price` allow deterministic derivation (ADR 0064).
+
+### Objective
+
+When a vendor's prior invoices record `quantity` and `total_price` without an explicit `unit_price` column (common with lump-sum service descriptions or OCR omissions), `check_line_item_statistics` currently reports `insufficient_history` instead of detecting a price spike.
+
+Phase 58 implements symmetric derived unit-price resolution for historical line items:
+1. Reuse `derive_unit_price(quantity, total_price)` from `veridoc.verification.arithmetic` when collecting historical unit prices inside `check_line_item_statistics` (`src/veridoc/verification/line_items.py`).
+2. Skip non-derivable historical line items (`quantity is None`, `quantity <= 0`, or `total_price is None`) safely without raising division exceptions.
+3. Preserve backward compatibility: when all historical unit prices used in a comparison are explicit, finding details remain byte-for-byte unchanged. When at least one derived historical unit price contributes, include `derived_historical_unit_price: True` and `derived_historical_unit_price_count: <int>` in `details`.
+
+### Scope
+
+- Architecture Decision Record 0064 (`docs/decisions/0064-derived-historical-unit-price-statistics.md`).
+- Helper `_historical_unit_prices` (or equivalent pure helper) and wiring in `check_line_item_statistics` in `src/veridoc/verification/line_items.py`.
+- Focused unit, boundary, mixed-history, immutability, and `VerificationService` integration tests in `tests/test_verification_line_items.py`.
+- Documentation, roadmap status, release evidence, and progress record updates.
+
+### Acceptance criteria
+
+1. Historical line items with omitted `unit_price` and valid `quantity > 0` plus `total_price` contribute their derived unit price (`total_price / quantity`, quantized to 4 decimals) to `check_line_item_statistics`.
+2. Non-derivable historical line items (`quantity is None`, `quantity <= 0`, or `total_price is None`) are safely skipped without exceptions.
+3. Explicit-only historical unit-price comparisons keep their finding `details` unchanged (no `derived_historical_unit_price` keys).
+4. Findings built using one or more derived historical unit prices include `derived_historical_unit_price=True` and `derived_historical_unit_price_count=<count>` in `details`.
+5. Input `InvoiceExtraction` and `history` remain strictly immutable.
+6. `VerificationService.verify()` routes derived-history unit-price outliers to `review_required`.
+7. All local CI-parity checks and remote CI workflow runs pass 100%.
+
+### Exclusions
+
+- Changing `FindingType` literals or adding schema migrations.
+- Modifying `derive_unit_price` rounding semantics from ADR 0046.
 
 ## Approval rule
 
