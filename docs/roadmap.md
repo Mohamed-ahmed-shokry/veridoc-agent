@@ -63,7 +63,7 @@ boundaries only and require separate approval before implementation.
 | 55 | Purchase-order line-item total-price ceiling verification (ADR 0061) & `orjson` CVE remediation | Complete |
 | 56 | Cross-vendor shared bank account collision detection (ADR 0062) | Complete |
 | 57 | Cross-vendor shared tax ID collision detection (ADR 0063) | Complete |
-| 58 | Derived historical unit-price line-item statistics (ADR 0064) | In progress |
+| 58 | Derived historical unit-price line-item statistics (ADR 0064) | Complete |
 
 ## Phase 7: release engineering
 
@@ -3662,7 +3662,7 @@ Phase 58 implements symmetric derived unit-price resolution for historical line 
 
 ## Approval rule
 
-Phases 0 through 13 and Phases 15 through 57 are complete. Phase 14 is
+Phases 0 through 13 and Phases 15 through 58 are complete. Phase 14 is
 planned but environment-blocked.
 Before any later phase, inspect the repository, run the existing suite,
 present the implementation and commit plan, identify documentation changes,
