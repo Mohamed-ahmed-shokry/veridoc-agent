@@ -15,7 +15,7 @@ them, and otherwise follow YAGNI.
 
 ## Current phase and implementation
 
-Phase 0 through Phase 13 and Phase 15 through Phase 58 are complete. Phase 14 is
+Phase 0 through Phase 13 and Phase 15 through Phase 59 are complete. Phase 14 is
 planned but blocked on a Tesseract-equipped operator environment. The runtime
 implementation remains deliberately small:
 
@@ -361,8 +361,10 @@ implementation remains deliberately small:
   consistency verification (ADR 0053), Phase 52 deterministic historical
   effective discount rate consistency verification (ADR 0058), Phase 53
   deterministic historical purchase-order presence consistency verification
-  (ADR 0059), and Phase 54 deterministic historical credit window consistency
-  verification (ADR 0060): consistent acceptance, tolerance boundary,
+  (ADR 0059), Phase 54 deterministic historical credit window consistency
+  verification (ADR 0060), and Phase 59 normalized historical payment-terms
+  consistency (ADR 0065): consistent acceptance, case/whitespace normalization,
+  blank-value handling, tolerance boundary,
   sparse/mixed/absent passthrough, tax/discount-rate shift, omitted-PO, and
   accelerated/extended credit-window detection, input immutability, and SQLite
   `VerificationService` integration.

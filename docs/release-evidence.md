@@ -2132,3 +2132,31 @@ Verified results:
 | Isolated wheel smoke test | Passed isolated installation and API verification |
 | Isolated sdist smoke test | Passed isolated build, installation, and API verification |
 | Remote GitHub Actions CI (`ci.yml`) | Pending push of `phase/derived-historical-unit-price` |
+
+## Phase 59 completion snapshot
+
+The Phase 59 completion gate was recorded on 2027-01-01 against the
+`phase/normalized-payment-terms-history` branch, stacked on `phase/shared-vendor-bank-account`.
+
+Environment:
+
+- Windows with Python 3.12.12;
+- uv 0.9.13; and
+- a clean Git worktree before and after the gate.
+
+Verified results:
+
+| Gate | Result |
+| --- | --- |
+| `git diff --check origin/phase/shared-vendor-bank-account HEAD` | Clean (zero whitespace errors) |
+| `uv lock --check` | Lockfile and project metadata agree (107 packages) |
+| `uv run pip-audit` | 1 unpatched upstream advisory (`pillow 13.0.0` `CVE-2026-137940`, no fix version published; `veridoc` skipped as not on PyPI) |
+| `uv run ruff check .` | Passed (All checks passed!) |
+| `uv run ruff format --check .` | All 353 files formatted |
+| `uv run mypy` | No issues found across 128 source files |
+| `uv run pytest --cov=veridoc` | 1828 passed; total branch coverage 94.63% (90% floor; `field_history.py` at 96%) |
+| `uv run pytest tests/test_documentation.py` | Local Markdown links, documented test-module inventory, and tracked whitespace hygiene test passed |
+| `uv build --clear` | Built wheel and source distribution |
+| `uv run twine check dist/*` | Both distributions passed metadata validation |
+| `uv run python scripts/check_distribution.py` | Both archives passed content, entry-point, and path-safety validation |
+| Remote GitHub Actions CI (`ci.yml`) | Pending push of `phase/normalized-payment-terms-history` |

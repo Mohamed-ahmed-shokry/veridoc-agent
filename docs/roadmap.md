@@ -64,6 +64,7 @@ boundaries only and require separate approval before implementation.
 | 56 | Cross-vendor shared bank account collision detection (ADR 0062) | Complete |
 | 57 | Cross-vendor shared tax ID collision detection (ADR 0063) | Complete |
 | 58 | Derived historical unit-price line-item statistics (ADR 0064) | Complete |
+| 59 | Normalized historical payment-terms consistency (ADR 0065) | Complete |
 
 ## Phase 7: release engineering
 
@@ -3660,9 +3661,43 @@ Phase 58 implements symmetric derived unit-price resolution for historical line 
 - Changing `FindingType` literals or adding schema migrations.
 - Modifying `derive_unit_price` rounding semantics from ADR 0046.
 
+## Phase 59: normalized historical payment-terms consistency
+
+Phase 59 eliminates casing and whitespace false positives and false negatives in `check_payment_terms()` (`src/veridoc/verification/field_history.py`, ADR 0065).
+
+### Objective
+
+`check_payment_terms()` compares raw `payment_terms` strings (`invoice.payment_terms == expected_terms` and `len(set(historical_terms)) != 1`), causing:
+- **False positives:** `"net  30"` or `" Net 30 "` against uniform `"Net 30"` history emits a spurious `medium`-severity `payment_terms_changed` finding.
+- **False negatives:** Mixed formatting history like `["Net 30", "net 30", "Net  30"]` appears inconsistent (`len(set(...)) == 3`), skipping the check and missing real changes to `"Due on receipt"` or `"Net 7"`.
+- **Blank-value misclassification:** Whitespace-only strings (`"   "`) are treated as valid observations instead of absent values.
+
+Phase 59 adds pure helper `_normalize_payment_terms(raw_value)` (collapse internal whitespace, strip ends, casefold; return `None` for `None` or blank strings) and applies it across historical collection, consistency checks, missing-value detection, and `_insufficient_history()`.
+
+### Scope
+
+- Architecture Decision Record 0065 (`docs/decisions/0065-normalized-historical-payment-terms.md`).
+- `_normalize_payment_terms()` and normalized comparisons in `check_payment_terms()` / `_insufficient_history()` (`src/veridoc/verification/field_history.py`).
+- Focused unit, whitespace/casing, mixed-format history, and blank-value tests in `tests/test_verification_field_history.py`.
+- Documentation, roadmap status, release evidence, and progress record updates.
+
+### Acceptance criteria
+
+1. Casing and whitespace variants (`"net  30"`, `" Net 30 "`) match uniform `"Net 30"` history and emit `[]`.
+2. History with semantically identical formatting variants (`["Net 30", "net 30", "Net  30"]`) is recognized as consistent, flagging a genuine change (e.g., `"Due on receipt"`) as `payment_terms_changed`.
+3. Whitespace-only `payment_terms` on historical invoices are ignored as absent, and whitespace-only `payment_terms` on the current invoice emit `missing_historical_field` (or `[]` when history is insufficient).
+4. Existing explicit findings preserve `finding_type`, `severity`, `expected_value`, and `details` unchanged.
+5. Input `InvoiceExtraction` and `history` remain strictly immutable.
+6. All local CI-parity checks pass (and any upstream unpatched `pip-audit` advisory is documented honestly).
+
+### Exclusions
+
+- Natural-language synonym mapping (e.g., `"Net 30"` vs `"30 days"`).
+- Changing `FindingType` literals or database schemas.
+
 ## Approval rule
 
-Phases 0 through 13 and Phases 15 through 58 are complete. Phase 14 is
+Phases 0 through 13 and Phases 15 through 59 are complete. Phase 14 is
 planned but environment-blocked.
 Before any later phase, inspect the repository, run the existing suite,
 present the implementation and commit plan, identify documentation changes,

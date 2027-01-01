@@ -8,6 +8,11 @@ semantic versions for tagged releases.
 
 ### Added
 
+- Phase 59 normalized historical payment-terms consistency (ADR 0065):
+  - Architecture Decision Record 0065 documenting casefolded, whitespace-collapsed normalization for `check_payment_terms()` in `veridoc.verification.field_history`.
+  - Added `_normalize_payment_terms()` and applied it to historical collection, baseline consistency, missing-value detection, current-value comparison, and `_insufficient_history()` — eliminating OCR casing/whitespace false positives, catching real term changes across mixed-format histories, and treating blank strings as absent.
+  - Added unit tests for normalized variants, mixed-format histories, blank values, and input immutability in `tests/test_verification_field_history.py`.
+
 - Phase 58 derived historical unit-price line-item statistics (ADR 0064):
   - Architecture Decision Record 0064 documenting symmetric `total_price / quantity` unit-price derivation for historical line items inside `check_line_item_statistics()`.
   - Added `_historical_unit_prices()` in `veridoc.verification.line_items` reusing `derive_unit_price()`, preserving explicit-only findings unchanged while emitting `derived_historical_unit_price=True` and `derived_historical_unit_price_count` in `details` when derived historical observations contribute.

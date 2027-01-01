@@ -59,6 +59,51 @@ def test_payment_terms_check_declares_insufficient_history() -> None:
     assert findings[0].historical_sample_size == 1
 
 
+def test_payment_terms_check_normalizes_case_and_whitespace() -> None:
+    variant_invoice = InvoiceExtraction(
+        document_type="invoice", currency="USD", payment_terms="  net   30 "
+    )
+    snapshot = variant_invoice.model_copy(deep=True)
+    mixed_history = _history("Net 30", "net 30", "  Net   30  ")
+
+    assert check_payment_terms(variant_invoice, mixed_history) == []
+    assert variant_invoice == snapshot
+
+    changed_invoice = InvoiceExtraction(
+        document_type="invoice", currency="USD", payment_terms="Due on receipt"
+    )
+    changed = check_payment_terms(changed_invoice, mixed_history)
+    assert len(changed) == 1
+    assert changed[0].finding_type == "payment_terms_changed"
+    assert changed[0].severity == "medium"
+    assert changed[0].observed_value == "Due on receipt"
+    assert changed[0].expected_value == "Net 30"
+    assert changed[0].historical_sample_size == 3
+
+
+def test_payment_terms_check_treats_blank_strings_as_absent() -> None:
+    blank_history = _history("Net 30", "Net 30", "   ")
+    valid_invoice = InvoiceExtraction(
+        document_type="invoice", currency="USD", payment_terms="Net 30"
+    )
+    insufficient = check_payment_terms(valid_invoice, blank_history)
+    assert [finding.finding_type for finding in insufficient] == [
+        "insufficient_history"
+    ]
+    assert insufficient[0].historical_sample_size == 2
+
+    blank_invoice = InvoiceExtraction(
+        document_type="invoice", currency="USD", payment_terms="   "
+    )
+    assert check_payment_terms(blank_invoice, blank_history) == []
+
+    missing = check_payment_terms(blank_invoice, _history("Net 30", "Net 30", "Net 30"))
+    assert len(missing) == 1
+    assert missing[0].finding_type == "missing_historical_field"
+    assert missing[0].expected_value == "Net 30"
+    assert missing[0].details == {"field": "payment_terms"}
+
+
 def _currency_history(*currencies: str | None) -> list[HistoricalInvoice]:
     return [
         HistoricalInvoice(
