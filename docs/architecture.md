@@ -284,7 +284,9 @@ cross-vendor shared bank account collision detection
 cross-vendor shared tax ID collision detection
 ([ADR 0063](decisions/0063-shared-vendor-tax-id-detection.md)), and
 derived historical unit-price line-item statistics
-([ADR 0064](decisions/0064-derived-historical-unit-price-statistics.md)).
+([ADR 0064](decisions/0064-derived-historical-unit-price-statistics.md)), and
+normalized historical payment-terms consistency
+([ADR 0065](decisions/0065-normalized-historical-payment-terms.md)).
 Header completeness runs first and requires `invoice_number`, `invoice_date`,
 `currency`, and `total`, because every other rule is conditional on the fields
 it evaluates and a sparse extraction would otherwise clear vacuously. Line item
