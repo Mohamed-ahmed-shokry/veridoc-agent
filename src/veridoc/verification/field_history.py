@@ -13,23 +13,33 @@ from veridoc.verification.models import FindingSeverity, VerificationFinding
 from veridoc.verification.references import HistoricalInvoice
 
 
+def _normalize_payment_terms(raw_value: str | None) -> str | None:
+    if raw_value is None:
+        return None
+    collapsed = " ".join(raw_value.split())
+    return collapsed.casefold() if collapsed else None
+
+
 def check_payment_terms(
     invoice: InvoiceExtraction, history: list[HistoricalInvoice]
 ) -> list[VerificationFinding]:
     """Report changed or missing payment terms when history is consistent."""
-    historical_terms = [
-        historical_invoice.payment_terms
-        for historical_invoice in history
-        if historical_invoice.currency == invoice.currency
-        and historical_invoice.payment_terms is not None
-    ]
+    historical_terms: list[tuple[str, str]] = []
+    for historical_invoice in history:
+        if historical_invoice.currency != invoice.currency:
+            continue
+        raw_terms = historical_invoice.payment_terms
+        normalized = _normalize_payment_terms(raw_terms)
+        if raw_terms is not None and normalized is not None:
+            historical_terms.append((" ".join(raw_terms.split()), normalized))
     if len(historical_terms) < MINIMUM_HISTORY_SAMPLE_SIZE:
         return _insufficient_history(invoice, len(historical_terms))
-    if len(set(historical_terms)) != 1:
+    if len({normalized for _, normalized in historical_terms}) != 1:
         return []
 
-    expected_terms = historical_terms[0]
-    if invoice.payment_terms is None:
+    expected_terms, expected_normalized = historical_terms[0]
+    observed_normalized = _normalize_payment_terms(invoice.payment_terms)
+    if observed_normalized is None:
         return [
             VerificationFinding(
                 finding_type="missing_historical_field",
@@ -42,7 +52,7 @@ def check_payment_terms(
                 details={"field": "payment_terms"},
             )
         ]
-    if invoice.payment_terms == expected_terms:
+    if observed_normalized == expected_normalized:
         return []
     return [
         VerificationFinding(
@@ -62,7 +72,7 @@ def check_payment_terms(
 def _insufficient_history(
     invoice: InvoiceExtraction, sample_size: int
 ) -> list[VerificationFinding]:
-    if invoice.payment_terms is None:
+    if _normalize_payment_terms(invoice.payment_terms) is None:
         return []
     return [
         VerificationFinding(
