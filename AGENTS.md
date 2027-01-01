@@ -15,7 +15,7 @@ them, and otherwise follow YAGNI.
 
 ## Current phase and implementation
 
-Phase 0 through Phase 13 and Phase 15 through Phase 57 are complete. Phase 14 is
+Phase 0 through Phase 13 and Phase 15 through Phase 58 are complete. Phase 14 is
 planned but blocked on a Tesseract-equipped operator environment. The runtime
 implementation remains deliberately small:
 
@@ -323,7 +323,10 @@ implementation remains deliberately small:
 - `tests/test_verification_arithmetic.py` and `tests/test_verification_line_items.py`
   cover Phase 40 deterministic line-item derived unit price arithmetic verification (ADR 0046):
   exact division, fractional 4-decimal precision, None/zero/negative quantity handling,
-  safe calculation without division exceptions, and derived unit price historical outlier detection.
+  safe calculation without division exceptions, derived unit price historical outlier detection,
+  and Phase 58 symmetric derived historical unit-price statistics (ADR 0064) with
+  mixed explicit/derived history, invalid-row skipping, explicit-only parity, and
+  SQLite `VerificationService` integration.
 - `tests/test_verification_country_consistency.py` covers Phase 41 deterministic
   cross-field vendor tax ID and bank account country consistency verification (ADR 0047):
   canonical country codes, geographic equivalence mappings (EL/GR, XI/GB), absent/blank/non-IBAN

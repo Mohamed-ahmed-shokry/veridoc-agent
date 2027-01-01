@@ -1,6 +1,7 @@
 """Vendor-history line-item occurrence tests with synthetic data."""
 
 from decimal import Decimal
+from pathlib import Path
 
 from veridoc.extraction.models import InvoiceExtraction, InvoiceLineItem
 from veridoc.verification.line_items import (
@@ -322,3 +323,193 @@ def test_line_item_statistics_derives_unit_price_when_omitted() -> None:
     assert finding.expected_value == "100.00"
     assert finding.details["derived_unit_price"] is True
     assert finding.details["line_item_key"] == "product:consulting"
+    assert "derived_historical_unit_price" not in finding.details
+
+
+def test_line_item_statistics_derives_historical_unit_prices_when_omitted() -> None:
+    history = [
+        HistoricalInvoice(
+            vendor_key="fictional-supplies",
+            invoice_number=f"INV-{index}",
+            currency="USD",
+            line_items=[
+                ReferenceLineItem(
+                    product_identifier="CONSULTING",
+                    quantity="2",
+                    total_price="200.00",
+                )
+            ],
+        )
+        for index in range(1, 4)
+    ]
+    matching = InvoiceExtraction(
+        document_type="invoice",
+        currency="USD",
+        line_items=[
+            InvoiceLineItem(
+                product_identifier="CONSULTING",
+                quantity="2",
+                unit_price="100.00",
+            )
+        ],
+    )
+    assert check_line_item_statistics(matching, history) == []
+
+    outlier = InvoiceExtraction(
+        document_type="invoice",
+        currency="USD",
+        line_items=[
+            InvoiceLineItem(
+                product_identifier="CONSULTING",
+                quantity="2",
+                unit_price="500.00",
+            )
+        ],
+    )
+    findings = check_line_item_statistics(outlier, history)
+    assert len(findings) == 1
+    finding = findings[0]
+    assert finding.finding_type == "historical_line_item_price_outlier"
+    assert finding.severity == "high"
+    assert finding.observed_value == "500.00"
+    assert finding.expected_value == "100.0000"
+    assert finding.historical_sample_size == 3
+    assert finding.details["derived_historical_unit_price"] is True
+    assert finding.details["derived_historical_unit_price_count"] == 3
+    assert "derived_unit_price" not in finding.details
+
+
+def test_line_item_statistics_mixed_explicit_and_derived_history_skips_invalid() -> (
+    None
+):
+    history = [
+        HistoricalInvoice(
+            vendor_key="fictional-supplies",
+            invoice_number="INV-1",
+            currency="USD",
+            line_items=[
+                ReferenceLineItem(
+                    product_identifier="CONSULTING",
+                    quantity="2",
+                    unit_price="100.00",
+                )
+            ],
+        ),
+        HistoricalInvoice(
+            vendor_key="fictional-supplies",
+            invoice_number="INV-2",
+            currency="USD",
+            line_items=[
+                ReferenceLineItem(
+                    product_identifier="CONSULTING",
+                    quantity="4",
+                    total_price="400.00",
+                )
+            ],
+        ),
+        HistoricalInvoice(
+            vendor_key="fictional-supplies",
+            invoice_number="INV-3",
+            currency="USD",
+            line_items=[
+                ReferenceLineItem(
+                    product_identifier="CONSULTING",
+                    quantity="0",
+                    total_price="100.00",
+                )
+            ],
+        ),
+        HistoricalInvoice(
+            vendor_key="fictional-supplies",
+            invoice_number="INV-4",
+            currency="USD",
+            line_items=[
+                ReferenceLineItem(
+                    product_identifier="CONSULTING",
+                    quantity="2",
+                    total_price=None,
+                )
+            ],
+        ),
+    ]
+    invoice = InvoiceExtraction(
+        document_type="invoice",
+        currency="USD",
+        line_items=[
+            InvoiceLineItem(
+                product_identifier="CONSULTING",
+                quantity="2",
+                unit_price="150.00",
+            )
+        ],
+    )
+    findings = check_line_item_statistics(invoice, history)
+    price_findings = [
+        finding
+        for finding in findings
+        if finding.details.get("metric") == "line_item_unit_price"
+    ]
+    assert len(price_findings) == 1
+    assert price_findings[0].finding_type == "insufficient_history"
+    assert price_findings[0].historical_sample_size == 2
+    assert price_findings[0].details["derived_historical_unit_price"] is True
+    assert price_findings[0].details["derived_historical_unit_price_count"] == 1
+
+
+def test_verification_service_routes_derived_historical_price_outlier_to_review(
+    tmp_path: Path,
+) -> None:
+    from veridoc.persistence.sqlite import SQLiteInvoiceRepository
+    from veridoc.processing.verdict import derive_verdict
+    from veridoc.verification.service import VerificationService
+
+    repo = SQLiteInvoiceRepository(tmp_path / "reference.sqlite3")
+    repo.initialize()
+    for index in range(1, 4):
+        repo.add_invoice(
+            HistoricalInvoice(
+                vendor_key="fictional-supplies",
+                invoice_number=f"INV-{index}",
+                currency="USD",
+                total=Decimal("200.00"),
+                line_items=[
+                    ReferenceLineItem(
+                        product_identifier="CONSULTING",
+                        quantity=Decimal(2),
+                        total_price=Decimal("200.00"),
+                    )
+                ],
+            )
+        )
+
+    invoice = InvoiceExtraction(
+        document_type="invoice",
+        vendor_identifier="fictional-supplies",
+        invoice_number="INV-4",
+        currency="USD",
+        total="1000.00",
+        line_items=[
+            InvoiceLineItem(
+                product_identifier="CONSULTING",
+                quantity="2",
+                unit_price="500.00",
+                total_price="1000.00",
+            )
+        ],
+    )
+    snapshot = invoice.model_copy(deep=True)
+    result = VerificationService(repo).verify(invoice)
+
+    assert invoice == snapshot
+    outliers = [
+        finding
+        for finding in result.findings
+        if finding.finding_type == "historical_line_item_price_outlier"
+    ]
+    assert len(outliers) == 1
+    assert outliers[0].severity == "high"
+    assert outliers[0].observed_value == "500.00"
+    assert outliers[0].expected_value == "100.0000"
+    assert outliers[0].details["derived_historical_unit_price"] is True
+    assert outliers[0].details["derived_historical_unit_price_count"] == 3
+    assert derive_verdict(result).status == "review_required"
