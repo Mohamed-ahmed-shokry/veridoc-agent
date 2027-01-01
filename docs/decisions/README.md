@@ -81,3 +81,4 @@ Accepted decisions:
 - [0062: Cross-vendor shared bank account collision detection](0062-shared-vendor-bank-account-detection.md)
 - [0063: Cross-vendor shared tax ID collision detection](0063-shared-vendor-tax-id-detection.md)
 - [0064: Derived historical unit-price line-item statistics](0064-derived-historical-unit-price-statistics.md)
+- [0065: Normalized historical payment-terms consistency](0065-normalized-historical-payment-terms.md)
